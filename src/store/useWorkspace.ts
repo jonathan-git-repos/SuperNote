@@ -20,6 +20,7 @@ import {
   COLUMN_MAX_WIDTH,
   COLUMN_MIN_WIDTH,
   COLUMN_WIDTH,
+  createCalendar,
   createColumn,
   createDoc,
   createFolder,
@@ -47,7 +48,7 @@ import { snapColumnPosition } from "../lib/columnSnap";
 
 export type ViewMode = "home" | "board";
 export type SaveStatus = "saved" | "saving" | "error";
-export type ToolCardType = "note" | "todo" | "link" | "folder" | "doc" | "image";
+export type ToolCardType = Card["type"];
 
 export interface FocusRequest {
   cardId: string;
@@ -123,6 +124,7 @@ interface StoreState {
     mutate: (card: Card) => void,
     textEdit?: boolean,
   ) => boolean;
+  updateDayPlan: (cardId: string, day: string, text: string) => boolean;
   /**
    * Live-update a long-form note (doc card) while its page editor is open. Every call between
    * `beginEdit()` and `endEdit()` shares the same undo snapshot, so a whole editing session is one step.
@@ -133,7 +135,7 @@ interface StoreState {
   closeDoc: () => void;
   renameCurrentBoard: (title: string) => void;
   addFreeNoteAt: (worldX: number, worldY: number) => void;
-  addAtCenter: (type: "note" | "todo" | "link" | "folder" | "doc" | "column" | "image") => Promise<void>;
+  addAtCenter: (type: ToolCardType | "column") => Promise<void>;
   /**
    * Drop a new card at a world point on the free canvas (centred on the pointer).
    * For image cards, pass `presetAsset` when the file was already imported (e.g. dropped from Explorer).
@@ -257,6 +259,8 @@ async function buildToolCard(
   switch (type) {
     case "note":
       return { card: createNote("", "", "white"), focusField: "title" };
+    case "calendar":
+      return { card: createCalendar(), focusField: null };
     case "todo":
       return { card: createTodo("", [["", false]], "white"), focusField: "title" };
     case "link":
@@ -783,6 +787,17 @@ export const useWorkspace = create<StoreState>((set, get) => ({
     );
   },
 
+  updateDayPlan: (cardId, day, text) =>
+    get().applyChange(
+      (board) => {
+        const card = findCardInBoard(board, cardId);
+        if (card?.type !== "calendar" || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return;
+        if (text === "") delete card.plans[day];
+        else card.plans[day] = text;
+      },
+      { textEdit: true, keepEditBase: true },
+    ),
+
   updateDoc: (cardId, patch) =>
     get().applyChange(
       (board) => {
@@ -840,7 +855,7 @@ export const useWorkspace = create<StoreState>((set, get) => ({
     if (!built) return;
     const { card, focusField } = built;
     const width = type === "folder" ? FOLDER_SIZE : NOTE_WIDTH;
-    const heightGuess = type === "note" ? 130 : type === "folder" ? FOLDER_SIZE : type === "image" ? 260 : type === "doc" ? 190 : 160;
+    const heightGuess = type === "calendar" ? 350 : type === "note" ? 130 : type === "folder" ? FOLDER_SIZE : type === "image" ? 260 : type === "doc" ? 190 : 160;
 
     const x = round(centerX - width / 2 + cascade);
     const y = round(centerY - heightGuess / 2 + cascade);

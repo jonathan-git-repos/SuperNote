@@ -4,6 +4,7 @@ import type {
   BoardNode,
   BoardSummary,
   Card,
+  CalendarCard,
   CardColor,
   Column,
   ColumnTone,
@@ -30,6 +31,10 @@ export const COLUMN_MAX_WIDTH = 560;
 
 export function createNote(title = "", body = "", color: CardColor = "white"): NoteCard {
   return { id: uid("note"), type: "note", color, title, body };
+}
+
+export function createCalendar(): CalendarCard {
+  return { id: uid("calendar"), type: "calendar", title: "工作日历", color: "white", plans: {} };
 }
 
 export function createTodo(
@@ -215,6 +220,11 @@ function cloneCardInternal(card: Card, idMap: Map<string, string>): Card {
       idMap.set(card.id, id);
       return { ...card, id };
     }
+    case "calendar": {
+      const id = uid("calendar");
+      idMap.set(card.id, id);
+      return { ...card, id, plans: { ...card.plans } };
+    }
     case "todo": {
       const id = uid("todo");
       idMap.set(card.id, id);
@@ -346,6 +356,11 @@ function normalizeCardInPlace(card: Card): void {
       for (const c of col.cards) normalizeCardInPlace(c);
     }
     for (const free of card.board.freeCards) normalizeCardInPlace(free.card);
+  } else if (card.type === "calendar") {
+    if (typeof card.title !== "string") card.title = "工作日历";
+    card.plans = Object.fromEntries(
+      Object.entries(card.plans ?? {}).filter(([key, text]) => /^\d{4}-\d{2}-\d{2}$/.test(key) && typeof text === "string"),
+    );
   } else if (card.type === "todo") {
     card.items = card.items ?? [];
   } else if (card.type === "link") {
@@ -360,5 +375,5 @@ function normalizeCardInPlace(card: Card): void {
 }
 
 export function cardHasBody(card: Card): boolean {
-  return card.type === "note" || card.type === "link" || card.type === "image" || card.type === "todo" || card.type === "doc";
+  return card.type !== "folder";
 }

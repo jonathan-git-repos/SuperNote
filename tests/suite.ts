@@ -18,6 +18,7 @@ import {
   cloneCardWithNewIds,
   COLUMN_WIDTH,
   createBoardNode,
+  createCalendar,
   createColumn,
   createDoc,
   createFolder,
@@ -33,6 +34,7 @@ import {
   resolveChain,
   urlDomain,
 } from "../src/lib/model";
+import { dayKey, monthGrid, nextListItem, renderPlan, shiftDay, toggleTask } from "../src/lib/calendar";
 import { buildBlankBoard } from "../src/lib/templates";
 import { snapColumnPosition } from "../src/lib/columnSnap";
 import { arrangeLayoutBoxes, FOLDER_GAP_X, FOLDER_GAP_Y, snapFreeCardPosition } from "../src/lib/cardLayout";
@@ -2133,6 +2135,83 @@ test("extractDocHeadings parses H1-H4 outline and ignores hashes inside code blo
   eq(estimateReadMinutes(0), 0);
   eq(estimateReadMinutes(120), 1);
   eq(estimateReadMinutes(1140), 3);
+});
+
+test("calendar: Monday-first grid, local dates, leap day and crossing year boundaries", () => {
+  const days = monthGrid(new Date(2024, 1, 15));
+  eq(days.length, 42);
+  eq(dayKey(days[0]), "2024-01-29");
+  eq(dayKey(days[31]), "2024-02-29");
+  eq(dayKey(days[41]), "2024-03-10");
+  eq(dayKey(shiftDay(new Date(2025, 0, 1), -1)), "2024-12-31");
+  eq(dayKey(shiftDay(new Date(2025, 11, 31), 1)), "2026-01-01");
+});
+
+test("calendar: Markdown preview and toggles preserve other lines and code blocks", () => {
+  const text = "## 今日\n- [ ] **设计**\n- [x] 完成\n\n```\n- [ ] code\n```\n<script>bad()</script>";
+  const html = renderPlan(text);
+  assert(html.includes("<h2>今日") && html.includes("<strong>设计</strong>"));
+  assert(!html.includes("<script>") && !html.includes('data-line="5"'));
+  eq(html.match(/type="checkbox"/g)?.length, 2);
+  assert(html.includes('data-line="2" checked'));
+  eq(toggleTask(text, 1), text.replace("[ ]", "[x]"));
+  eq(toggleTask(toggleTask(text, 1), 1), text);
+  eq(nextListItem("- [x] 整理资料"), "\n- [ ] ");
+  eq(nextListItem("- [ ] "), "");
+  eq(nextListItem("- 列表"), "\n- ");
+  eq(nextListItem("正文"), null);
+});
+
+test("calendar: independent day edits, undo, deletion, duplication and autosave", async () => {
+  await resetWithBoard();
+  await state().addFreeCardAt("calendar", 180, 220);
+  const id = board().freeCards[0].card.id;
+  const current = () => {
+    const card = findCardInBoard(board(), id);
+    if (card?.type !== "calendar") throw new Error("missing calendar");
+    return card;
+  };
+  state().beginEdit();
+  state().updateDayPlan(id, "2026-12-31", "会");
+  state().updateDayPlan(id, "2026-12-31", "会议");
+  state().endEdit();
+  state().beginEdit();
+  state().updateDayPlan(id, "2027-01-01", "休息");
+  state().endEdit();
+  state().undo();
+  eq(current().plans, { "2026-12-31": "会议" });
+  state().undo();
+  eq(current().plans, {});
+  state().redo();
+  state().redo();
+  const copy = cloneCardWithNewIds(current());
+  assert(copy.id !== id && copy.type === "calendar" && copy.plans !== current().plans);
+  state().updateDayPlan(id, "2026-12-31", "");
+  state().endEdit();
+  eq(current().plans, { "2027-01-01": "休息" });
+  eq(copy.plans["2026-12-31"], "会议");
+  await state().flushSave();
+  eq(savedDocs.get("b_test")?.root.freeCards[0].card, current());
+});
+
+test("calendar: plans survive storage inside a column on a nested board", () => {
+  const dir = tempWorkspace("calendar");
+  try {
+    const storage = createStorage(dir);
+    const root = createBoardNode("工作");
+    const folder = createFolder("子项目");
+    const calendar = createCalendar();
+    calendar.plans["2028-02-29"] = "## 计划\n- [ ] 写周报";
+    folder.board.columns.push(createColumn("日程", [calendar]));
+    root.freeCards.push(createFreeCard(folder, 10, 20));
+    const { doc } = storage.createBoard({ title: root.title, root });
+    const loaded = normalizeBoardDoc(storage.loadBoard(doc.id));
+    const sub = loaded.root.freeCards[0].card;
+    assert(sub.type === "folder");
+    eq(sub.board.columns[0].cards[0], calendar);
+  } finally {
+    fsNode.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("storage: doc cards are stored as real .md files with relative asset links, rename, external edits, and trash", () => {

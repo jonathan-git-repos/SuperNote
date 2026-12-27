@@ -28,7 +28,7 @@ export const COLUMN_TONES: ColorOption<ColumnTone>[] = [
   { id: "lilac", label: "丁香紫", swatch: "#e7ddf6" },
 ];
 
-export type CardType = "note" | "todo" | "link" | "image" | "folder" | "doc";
+export type CardType = "note" | "todo" | "link" | "image" | "folder" | "doc" | "calendar";
 
 export interface BaseCard {
   id: string;
@@ -96,7 +96,14 @@ export interface DocCard extends BaseCard {
   markdown: string;
 }
 
-export type Card = NoteCard | TodoCard | LinkCard | ImageCard | FolderCard | DocCard;
+export interface CalendarCard extends BaseCard {
+  type: "calendar";
+  title: string;
+  /** Local YYYY-MM-DD to Markdown. Each calendar owns its plans. */
+  plans: Record<string, string>;
+}
+
+export type Card = CalendarCard | NoteCard | TodoCard | LinkCard | ImageCard | FolderCard | DocCard;
 
 export interface Column {
   id: string;

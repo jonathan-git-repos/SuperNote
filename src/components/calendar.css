@@ -1,0 +1,290 @@
+.card-calendar,
+.day-editor {
+  --cal-on-accent: #fff;
+  font-variant-numeric: tabular-nums;
+}
+
+html[data-theme="dark"] :is(.card-calendar, .day-editor) {
+  --cal-on-accent: #231c14;
+}
+
+.card-calendar button:not(.connect-handle),
+.day-editor button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  background: transparent;
+  border: none;
+  border-radius: 5px;
+  color: inherit;
+  font: inherit;
+}
+
+.card-calendar button:not(.connect-handle):hover,
+.day-editor button:not(:disabled):hover {
+  background: var(--hover);
+}
+
+.cal-head, .cal-month, .plan-body header, .plan-tools, .plan-tabs, .plan-body footer {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.cal-head {
+  gap: 9px;
+  margin-bottom: 10px;
+}
+
+.cal-head > svg, .plan-body small {
+  flex: none;
+  color: var(--accent);
+}
+
+.cal-head .card-title {
+  min-width: 0;
+  flex: 1;
+}
+
+.cal-head button.cal-today {
+  flex: none;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  padding: 4px 9px;
+}
+
+.cal-month strong {
+  flex: 1;
+  font-size: 15px;
+  letter-spacing: -0.02em;
+}
+
+.cal-month button {
+  width: 25px;
+  height: 25px;
+}
+
+.cal-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  margin: 5px -5px 9px;
+  font-size: 12px;
+}
+
+.cal-grid > span {
+  text-align: center;
+  font-size: 11px;
+  line-height: 26px;
+  color: var(--text-soft);
+}
+
+.cal-grid > span:nth-child(n+6) {
+  color: var(--accent-strong);
+}
+
+.cal-grid .cal-day {
+  position: relative;
+  height: 32px;
+}
+
+.cal-day > span {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  margin-bottom: 3px;
+  border-radius: 50%;
+}
+
+.cal-day.outside > span {
+  opacity: 0.38;
+}
+
+.cal-day[aria-pressed="true"] > span {
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.cal-day[aria-current="date"] > span {
+  background: var(--accent);
+  color: var(--cal-on-accent);
+  font-weight: 700;
+  opacity: 1;
+}
+
+.cal-day.planned::after {
+  position: absolute;
+  content: "";
+  bottom: 0;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.card-calendar button.cal-summary {
+  display: flex;
+  width: 100%;
+  gap: 8px;
+  padding: 8px;
+  font-size: 12px;
+  color: var(--text-soft);
+  background: var(--hover);
+}
+
+.card-calendar button.cal-summary:hover {
+  background: var(--hover-strong);
+}
+
+.cal-summary b {
+  color: var(--accent-strong);
+}
+
+.cal-summary span {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.day-editor {
+  width: min(520px, 92vw);
+  max-height: 94vh;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  color: var(--text);
+  background: var(--surface);
+  box-shadow: var(--shadow-lg);
+  font-size: 13px;
+}
+
+.day-editor::backdrop {
+  background: rgba(15, 22, 35, 0.32);
+}
+
+.plan-body header {
+  padding: 18px 18px 15px 22px;
+}
+
+.plan-body header div {
+  flex: 1;
+  min-width: 0;
+}
+
+.plan-body small {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 600;
+  font-size: 12px;
+}
+
+.plan-body small svg {
+  vertical-align: -2px;
+  margin-right: 6px;
+}
+
+.plan-body h2 {
+  margin: 4px 0 0;
+  font-size: 19px;
+  letter-spacing: -0.025em;
+  line-height: 1.45;
+}
+
+.plan-body button {
+  min-width: 28px;
+  height: 28px;
+  color: var(--text-soft);
+}
+
+.plan-body header button:last-child {
+  margin-left: 10px;
+}
+
+.plan-tools {
+  padding: 6px 16px;
+  border-block: 1px solid var(--line);
+  background: var(--surface-2);
+}
+
+.plan-tools button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.plan-tabs {
+  margin-left: auto;
+  gap: 2px;
+}
+
+.plan-tabs button {
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+.plan-tabs button[aria-pressed="true"] {
+  font-weight: 600;
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+  color: var(--accent-strong);
+}
+
+.plan-body textarea, .plan-preview {
+  box-sizing: border-box;
+  width: 100%;
+  height: clamp(155px, 34vh, 320px);
+  padding: 18px 22px;
+  background: transparent;
+  color: inherit;
+  font: 14px/1.85 var(--font);
+  border: 0;
+  resize: none;
+  outline: none;
+  overflow: auto;
+  user-select: text;
+  overflow-wrap: anywhere;
+}
+
+.plan-body textarea:not([hidden]) { display: block; }
+.plan-body textarea::placeholder { color: var(--muted); }
+.plan-preview > :first-child { margin-top: 0; }
+.plan-preview :is(h1, h2, h3) { font-size: 17px; margin: 0.7em 0 0.3em; }
+.plan-preview :is(ul, ol) { padding-left: 1.5em; }
+.plan-preview :is(ul, ol, p) { margin-block: 0.5em; }
+.plan-preview pre { white-space: pre-wrap; }
+.plan-preview a { color: var(--accent-strong); }
+.plan-task { list-style: none; }
+.plan-task.done { text-decoration: line-through; color: var(--muted); }
+.plan-task input {
+  accent-color: var(--accent);
+  width: 14px;
+  height: 14px;
+  margin: 0 7px 0 -21px;
+  vertical-align: -2px;
+  cursor: pointer;
+}
+
+.plan-body footer {
+  border-top: 1px solid var(--line);
+  padding: 12px 20px;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--text-soft);
+}
+
+.plan-body .error { color: var(--danger); }
+.plan-body button.plan-finish {
+  background: var(--accent);
+  color: var(--cal-on-accent);
+  padding: 0 20px;
+  height: 32px;
+  font-weight: 600;
+}
+
+.plan-body button.plan-finish:hover { background: var(--accent-hover); }

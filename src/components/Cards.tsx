@@ -4,6 +4,7 @@ import type { Card, ConnectorSide, DocCard, FolderCard, ImageCard, LinkCard, Not
 import { normalizeUrl, uid, urlDomain, FOLDER_SIZE } from "../lib/model";
 import { docExcerpt } from "../lib/markdown";
 import { selectFocusRequest, useWorkspace } from "../store/useWorkspace";
+import { CalendarCardView } from "./CalendarCard";
 import { Editable, placeCaretAtEnd } from "./Editable";
 import { FolderIconView, folderIconLabel } from "./FolderIcon";
 
@@ -768,6 +769,7 @@ export function CardView({ card, columnId, free }: CardViewProps) {
     >
       <ConnectHandles />
       {card.type === "note" && <NoteCardView card={card} columnId={columnId} />}
+      {card.type === "calendar" && <CalendarCardView card={card} columnId={columnId} />}
       {card.type === "todo" && <TodoCardView card={card} columnId={columnId} />}
       {card.type === "link" && <LinkCardView card={card} columnId={columnId} />}
       {card.type === "image" && <ImageCardView card={card} columnId={columnId} />}

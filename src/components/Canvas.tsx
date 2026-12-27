@@ -536,7 +536,7 @@ export function Canvas({ onCardMenu, onColumnMenu, onConnectorMenu }: CanvasProp
       return Boolean(el?.closest("input, textarea, [contenteditable='true'], [contenteditable]"));
     };
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.code !== "Space" || isEditable(event.target)) return;
+      if (event.code !== "Space" || isEditable(event.target) || (event.target as HTMLElement)?.closest?.(".card-calendar button")) return;
       const state = useWorkspace.getState();
       if (state.view !== "board" || state.openDocId !== null) return;
       event.preventDefault();
@@ -562,6 +562,7 @@ export function Canvas({ onCardMenu, onColumnMenu, onConnectorMenu }: CanvasProp
       const target = event.target as HTMLElement | null;
       if (target?.closest("input, textarea, [contenteditable='true'], [contenteditable]")) return;
       if (target?.closest(".dialog-overlay")) return;
+      if (event.key === "Enter" && target?.closest(".card-calendar button")) return;
       const state = useWorkspace.getState();
       if (state.view !== "board" || !state.doc) return;
       // The full-page note editor covers the board: canvas shortcuts (Delete, undo, arrows…) must not
