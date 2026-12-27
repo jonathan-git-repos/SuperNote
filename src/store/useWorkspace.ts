@@ -855,7 +855,7 @@ export const useWorkspace = create<StoreState>((set, get) => ({
     if (!built) return;
     const { card, focusField } = built;
     const width = type === "folder" ? FOLDER_SIZE : NOTE_WIDTH;
-    const heightGuess = type === "calendar" ? 350 : type === "note" ? 130 : type === "folder" ? FOLDER_SIZE : type === "image" ? 260 : type === "doc" ? 190 : 160;
+    const heightGuess = type === "calendar" ? 310 : type === "note" ? 130 : type === "folder" ? FOLDER_SIZE : type === "image" ? 260 : type === "doc" ? 190 : 160;
 
     const x = round(centerX - width / 2 + cascade);
     const y = round(centerY - heightGuess / 2 + cascade);

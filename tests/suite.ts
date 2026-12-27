@@ -34,7 +34,7 @@ import {
   resolveChain,
   urlDomain,
 } from "../src/lib/model";
-import { dayKey, monthGrid, nextListItem, renderPlan, shiftDay, toggleTask } from "../src/lib/calendar";
+import { dayKey, monthGrid, shiftDay } from "../src/lib/calendar";
 import { buildBlankBoard } from "../src/lib/templates";
 import { snapColumnPosition } from "../src/lib/columnSnap";
 import { arrangeLayoutBoxes, FOLDER_GAP_X, FOLDER_GAP_Y, snapFreeCardPosition } from "../src/lib/cardLayout";
@@ -2147,19 +2147,20 @@ test("calendar: Monday-first grid, local dates, leap day and crossing year bound
   eq(dayKey(shiftDay(new Date(2025, 11, 31), 1)), "2026-01-01");
 });
 
-test("calendar: Markdown preview and toggles preserve other lines and code blocks", () => {
-  const text = "## 今日\n- [ ] **设计**\n- [x] 完成\n\n```\n- [ ] code\n```\n<script>bad()</script>";
-  const html = renderPlan(text);
-  assert(html.includes("<h2>今日") && html.includes("<strong>设计</strong>"));
-  assert(!html.includes("<script>") && !html.includes('data-line="5"'));
-  eq(html.match(/type="checkbox"/g)?.length, 2);
-  assert(html.includes('data-line="2" checked'));
-  eq(toggleTask(text, 1), text.replace("[ ]", "[x]"));
-  eq(toggleTask(toggleTask(text, 1), 1), text);
-  eq(nextListItem("- [x] 整理资料"), "\n- [ ] ");
-  eq(nextListItem("- [ ] "), "");
-  eq(nextListItem("- 列表"), "\n- ");
-  eq(nextListItem("正文"), null);
+test("calendar: loading and editing another day preserves existing Markdown including checkboxes", async () => {
+  await resetWithBoard();
+  const old = "## 日程\n\n- [ ] **设计**\n- [x] 开会\n\n第一行\n第二行";
+  const cal = createCalendar();
+  cal.plans["2026-12-29"] = old;
+  state().applyChange((root) => { root.freeCards.push(createFreeCard(cal, 20, 20)); });
+  state().beginEdit();
+  state().updateDayPlan(cal.id, "2026-12-30", "* [x] 确认计划\n");
+  state().endEdit();
+  await state().flushSave();
+  const saved = normalizeBoardDoc(structuredClone(savedDocs.get("b_test")!));
+  const loaded = saved.root.freeCards[0].card;
+  assert(loaded.type === "calendar");
+  eq(loaded.plans, { "2026-12-29": old, "2026-12-30": "* [x] 确认计划\n" });
 });
 
 test("calendar: independent day edits, undo, deletion, duplication and autosave", async () => {

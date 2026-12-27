@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Bold, CalendarDays, CheckSquare, ChevronLeft, ChevronRight, Heading2, List, PencilLine, X } from "lucide-react";
-import { dayKey, monthGrid, nextListItem, renderPlan, shiftDay, toggleTask, WEEK } from "../lib/calendar";
+import { CalendarDays, ChevronLeft, ChevronRight, X } from "lucide-react";
+import { dayKey, monthGrid, shiftDay, WEEK } from "../lib/calendar";
+import { PlanEditor } from "./PlanEditor";
 import { docExcerpt } from "../lib/markdown";
 import { useWorkspace } from "../store/useWorkspace";
 import type { CalendarCard } from "../types";
@@ -76,11 +77,6 @@ export function CalendarCardView({ card, columnId }: { card: CalendarCard; colum
           );
         })}
       </div>
-      <button className="cal-summary" onClick={() => showDay(active)}>
-        <b>{key === now ? "今天" : shortDate(active)}</b>
-        <span>{docExcerpt(card.plans[key] ?? "", 60) || "写下当天安排"}</span>
-        <PencilLine size={14} />
-      </button>
       {open && createPortal(
         <DayEditor card={card} date={active} onDate={setSelected} onClose={() => {
           setOpen(false);
@@ -92,13 +88,6 @@ export function CalendarCardView({ card, columnId }: { card: CalendarCard; colum
   );
 }
 
-const tools = [
-  { label: "标题", prefix: "## ", icon: Heading2 },
-  { label: "加粗", prefix: "**", icon: Bold },
-  { label: "列表", prefix: "- ", icon: List },
-  { label: "待办", prefix: "- [ ] ", icon: CheckSquare },
-];
-
 interface EditorProps {
   card: CalendarCard;
   date: Date;
@@ -108,13 +97,8 @@ interface EditorProps {
 
 function DayEditor({ card, date, onDate, onClose }: EditorProps) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const input = useRef<HTMLTextAreaElement>(null);
-  const [preview, setPreview] = useState(false);
   const status = useWorkspace((s) => s.saveStatus);
   const day = dayKey(date);
-  const text = card.plans[day] ?? "";
-  const update = (value: string) => st().updateDayPlan(card.id, day, value);
-
   useLayoutEffect(() => {
     const el = dialog.current!;
     el.showModal();
@@ -126,36 +110,6 @@ function DayEditor({ card, date, onDate, onClose }: EditorProps) {
     st().beginEdit();
     return () => st().endEdit();
   }, [day]);
-  useLayoutEffect(() => {
-    const el = input.current;
-    if (!preview && el) {
-      el.focus();
-      el.setSelectionRange(el.value.length, el.value.length);
-    }
-  }, [day, preview]);
-
-  function replaceSelection(el: HTMLTextAreaElement, added: string) {
-    // Chromium keeps insertText in the textarea's native undo stack.
-    if (!document.execCommand(added ? "insertText" : "delete", false, added)) {
-      el.setRangeText(added, el.selectionStart, el.selectionEnd, "end");
-      update(el.value);
-    }
-  }
-
-  function insert(prefix: string) {
-    const el = input.current;
-    if (!el) return;
-    el.focus();
-    let start = el.selectionStart;
-    const end = el.selectionEnd;
-    const bold = prefix === "**";
-    if (!bold) start = text.slice(0, start).lastIndexOf("\n") + 1;
-    const selected = text.slice(start, end);
-    const added = bold ? "**" + selected + "**" : selected.split("\n").map((s) => prefix + s).join("\n");
-    el.setSelectionRange(start, end);
-    replaceSelection(el, added);
-    if (bold) el.setSelectionRange(start + 2, end + 2);
-  }
 
   return (
     <dialog className="day-editor" ref={dialog} aria-label={dateLabel(date) + "的安排"}
@@ -168,7 +122,10 @@ function DayEditor({ card, date, onDate, onClose }: EditorProps) {
         if (e.nativeEvent.isComposing) return;
         if (e.ctrlKey && e.key.toLowerCase() === "s") { e.preventDefault(); void st().flushSave(); }
         if (e.ctrlKey && e.key === "Enter") { e.preventDefault(); onClose(); }
-        if (e.ctrlKey && e.key.toLowerCase() === "b" && !preview) { e.preventDefault(); insert("**"); }
+        if (e.ctrlKey && (e.key === "PageUp" || e.key === "PageDown")) {
+          e.preventDefault();
+          onDate(shiftDay(date, e.key === "PageUp" ? -1 : 1));
+        }
       }}>
       <div className="plan-body">
         <header>
@@ -176,43 +133,11 @@ function DayEditor({ card, date, onDate, onClose }: EditorProps) {
             <small><CalendarDays size={14} />{card.title || "工作日历"}</small>
             <h2>{dateLabel(date)}</h2>
           </div>
-          <button aria-label="前一天" onClick={() => onDate(shiftDay(date, -1))}><ChevronLeft size={16} /></button>
-          <button aria-label="后一天" onClick={() => onDate(shiftDay(date, 1))}><ChevronRight size={16} /></button>
+          <button aria-label="前一天" title="前一天 (Ctrl + PageUp)" onClick={() => onDate(shiftDay(date, -1))}><ChevronLeft size={16} /></button>
+          <button aria-label="后一天" title="后一天 (Ctrl + PageDown)" onClick={() => onDate(shiftDay(date, 1))}><ChevronRight size={16} /></button>
           <button aria-label="关闭日程" onClick={onClose}><X size={17} /></button>
         </header>
-        <div className="plan-tools">
-          {tools.map(({ label, prefix, icon: Icon }) => (
-            <button key={label} aria-label={label} title={label} disabled={preview}
-              onMouseDown={(e) => e.preventDefault()} onClick={() => insert(prefix)}><Icon size={16} /></button>
-          ))}
-          <div className="plan-tabs">
-            <button aria-pressed={!preview} onClick={() => setPreview(false)}>编辑</button>
-            <button aria-pressed={preview} onClick={() => setPreview(true)}>预览</button>
-          </div>
-        </div>
-        <textarea key={day} ref={input} hidden={preview} value={text} spellCheck={false}
-          aria-label="当天安排" placeholder="写下今天的工作安排…"
-          onKeyDown={(e) => {
-            if (e.key !== "Enter" || e.ctrlKey || e.shiftKey || e.nativeEvent.isComposing || e.keyCode === 229) return;
-            const el = e.currentTarget;
-            const pos = el.selectionStart;
-            if (pos !== el.selectionEnd || (pos < text.length && text[pos] !== "\n")) return;
-            const start = text.slice(0, pos).lastIndexOf("\n") + 1;
-            const continuation = nextListItem(text.slice(start, pos));
-            if (continuation === null) return;
-            e.preventDefault();
-            if (!continuation) el.setSelectionRange(start, pos);
-            replaceSelection(el, continuation);
-          }}
-          onChange={(e) => update(e.currentTarget.value)} />
-        {preview && (
-          <div key={"preview-" + day} className="plan-preview" onClick={(e) => {
-            const target = e.target;
-            if (target instanceof HTMLInputElement && target.dataset.line) {
-              update(toggleTask(text, Number(target.dataset.line)));
-            }
-          }} dangerouslySetInnerHTML={{ __html: renderPlan(text) || "<p>当天还没有安排</p>" }} />
-        )}
+        <PlanEditor key={day} initialValue={card.plans[day] ?? ""} day={day} cardId={card.id} />
         <footer>
           <span role="status" className={status === "error" ? "error" : ""}>
             {status === "error" ? "保存失败，请检查文件夹权限" : status === "saving" ? "正在保存…" : "已自动保存"}
