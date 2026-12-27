@@ -1,0 +1,284 @@
+export type ThemeMode = "light" | "dark";
+export type CardColor = "white" | "butter" | "peach" | "rose" | "sage" | "sky" | "lilac";
+export type ColumnTone = "plain" | "sand" | "peach" | "rose" | "sage" | "sky" | "lilac";
+
+export interface ColorOption<T extends string> {
+  id: T;
+  label: string;
+  swatch: string;
+}
+
+export const CARD_COLORS: ColorOption<CardColor>[] = [
+  { id: "white", label: "纯白", swatch: "#ffffff" },
+  { id: "butter", label: "奶油黄", swatch: "#ffecb0" },
+  { id: "peach", label: "蜜桃", swatch: "#ffd4bb" },
+  { id: "rose", label: "玫瑰", swatch: "#f9cbd5" },
+  { id: "sage", label: "鼠尾草", swatch: "#cfe6c8" },
+  { id: "sky", label: "天空蓝", swatch: "#c9e2f7" },
+  { id: "lilac", label: "丁香紫", swatch: "#e0d2f6" },
+];
+
+export const COLUMN_TONES: ColorOption<ColumnTone>[] = [
+  { id: "plain", label: "无色调", swatch: "#f4f1ea" },
+  { id: "sand", label: "沙色", swatch: "#eee4d1" },
+  { id: "peach", label: "蜜桃", swatch: "#fbdfcd" },
+  { id: "rose", label: "玫瑰", swatch: "#fad8df" },
+  { id: "sage", label: "鼠尾草", swatch: "#d9ead3" },
+  { id: "sky", label: "天空蓝", swatch: "#d5e7f6" },
+  { id: "lilac", label: "丁香紫", swatch: "#e7ddf6" },
+];
+
+export type CardType = "note" | "todo" | "link" | "image" | "folder" | "doc";
+
+export interface BaseCard {
+  id: string;
+  type: CardType;
+  color: CardColor;
+}
+
+export interface NoteCard extends BaseCard {
+  type: "note";
+  title: string;
+  body: string;
+}
+
+export interface TodoItem {
+  id: string;
+  text: string;
+  done: boolean;
+}
+
+export interface TodoCard extends BaseCard {
+  type: "todo";
+  title: string;
+  items: TodoItem[];
+}
+
+export interface LinkCard extends BaseCard {
+  type: "link";
+  title: string;
+  url: string;
+  description: string;
+  /** Optional custom cover image (asset filename inside workspace/assets). */
+  asset?: string;
+}
+
+export interface ImageCard extends BaseCard {
+  type: "image";
+  asset: string;
+  caption: string;
+}
+
+/**
+ * Icon a folder card can wear on its tile. "folder" / undefined is the classic folder glyph.
+ * Built-in ids are defined (grouped into categories) in components/FolderIcon.tsx; unknown ids
+ * simply fall back to the folder glyph, so this stays a plain string for forward compatibility.
+ */
+export type FolderIconId = string;
+
+export interface FolderCard extends BaseCard {
+  type: "folder";
+  title: string;
+  board: BoardNode;
+  /** Built-in icon id (see FOLDER_ICON_CATEGORIES). */
+  icon?: FolderIconId;
+  /** Optional user image (asset filename inside workspace/assets) used as the folder icon instead. */
+  iconAsset?: string;
+}
+
+/**
+ * 笔记：一张可以打开成独立页面的 Markdown 长笔记卡片。
+ * `markdown` 是 Markdown 源文（支持图片引用 `asset:img_xxx.png` 与 KaTeX 数学公式）。
+ */
+export interface DocCard extends BaseCard {
+  type: "doc";
+  title: string;
+  markdown: string;
+}
+
+export type Card = NoteCard | TodoCard | LinkCard | ImageCard | FolderCard | DocCard;
+
+export interface Column {
+  id: string;
+  title: string;
+  tone: ColumnTone;
+  x: number;
+  y: number;
+  width: number;
+  collapsed?: boolean;
+  cards: Card[];
+}
+
+export interface FreeCard {
+  x: number;
+  y: number;
+  width: number;
+  card: Card;
+}
+
+export type ConnectorSide = "top" | "right" | "bottom" | "left";
+export type ConnectorLineStyle = "solid" | "dashed" | "dotted";
+
+/** A line that links two cards on the same board. */
+export interface Connector {
+  id: string;
+  from: string;
+  to: string;
+  fromSide?: ConnectorSide;
+  toSide?: ConnectorSide;
+  /** Stroke color as a hex string; undefined = theme default (soft gray-white). */
+  color?: string;
+  /** Stroke width in (world) pixels; undefined = default 1.8. */
+  width?: number;
+  /** Solid, dashed or dotted; undefined = theme default (dashed). */
+  lineStyle?: ConnectorLineStyle;
+  label?: string;
+  dashed?: boolean;
+  startArrow?: boolean;
+}
+
+export const DEFAULT_CONNECTOR_COLOR = "#646c77";
+export const DEFAULT_CONNECTOR_WIDTH = 1.8;
+export const DEFAULT_CONNECTOR_STYLE: ConnectorLineStyle = "solid";
+
+export const CONNECTOR_COLOR_OPTIONS: ColorOption<string>[] = [
+  { id: "default", label: "石板灰", swatch: DEFAULT_CONNECTOR_COLOR },
+  { id: "#1f242b", label: "墨黑", swatch: "#1f242b" },
+  { id: "#2563eb", label: "钴蓝", swatch: "#2563eb" },
+  { id: "#16a34a", label: "翠绿", swatch: "#16a34a" },
+  { id: "#d97706", label: "琥珀", swatch: "#d97706" },
+  { id: "#ea580c", label: "橘橙", swatch: "#ea580c" },
+  { id: "#e11d48", label: "绯红", swatch: "#e11d48" },
+  { id: "#7c3aed", label: "鸢尾紫", swatch: "#7c3aed" },
+];
+
+export const CONNECTOR_WIDTH_OPTIONS: Array<{ value: number; label: string }> = [
+  { value: 1.4, label: "细" },
+  { value: 1.8, label: "标准" },
+  { value: 3, label: "粗" },
+  { value: 4.5, label: "特粗" },
+];
+
+export const CONNECTOR_STYLE_OPTIONS: Array<{ id: ConnectorLineStyle; label: string }> = [
+  { id: "solid", label: "实线" },
+  { id: "dashed", label: "虚线" },
+  { id: "dotted", label: "点线" },
+];
+
+export interface BoardNode {
+  id: string;
+  title: string;
+  color?: CardColor;
+  columns: Column[];
+  freeCards: FreeCard[];
+  connectors?: Connector[];
+}
+
+export interface Camera {
+  x: number;
+  y: number;
+  zoom: number;
+}
+
+export interface BoardDoc {
+  version: 1;
+  id: string;
+  title: string;
+  color: CardColor;
+  root: BoardNode;
+  view?: Camera | null;
+  views?: Record<string, Camera>;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface BoardSummary {
+  id: string;
+  title: string;
+  color: CardColor;
+  file?: string;
+  createdAt: number;
+  updatedAt: number;
+  columns: number;
+  cards: number;
+}
+
+export interface WorkspaceIndex {
+  version: 1;
+  name: string;
+  boardOrder: string[];
+  recent: string[];
+  summaries: Record<string, BoardSummary>;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface WorkspacePayload {
+  dir: string;
+  index: WorkspaceIndex;
+}
+
+export interface AssetPickResult {
+  asset: string;
+  dataUrl: string;
+  name: string;
+}
+
+export interface MilaBridge {
+  workspace: {
+    load: () => Promise<WorkspacePayload>;
+    rename: (name: string) => Promise<{ index: WorkspaceIndex }>;
+    choose: () => Promise<{ dir: string | null }>;
+    reveal: () => Promise<boolean>;
+  };
+  boards: {
+    create: (payload: { title?: string; color?: CardColor; root: BoardNode }) => Promise<{ index: WorkspaceIndex; doc: BoardDoc }>;
+    load: (id: string) => Promise<BoardDoc>;
+    save: (payload: { id: string; doc: BoardDoc }) => Promise<{ index: WorkspaceIndex; updatedAt: number }>;
+    delete: (id: string) => Promise<{ index: WorkspaceIndex }>;
+  };
+  assets: {
+    pickImage: () => Promise<AssetPickResult | null>;
+    /** Copy an image file from disk (dropped from Explorer, or chosen as folder icon) into the workspace assets. */
+    importImage: (filePath: string) => Promise<AssetPickResult | null>;
+    /** Copy an in-memory image (data URL, e.g. pasted screenshot or file-input File) into the workspace assets. */
+    importImageData: (dataUrl: string, name: string) => Promise<AssetPickResult | null>;
+    read: (asset: string, fileUrl?: boolean) => Promise<string | null>;
+  };
+  files: {
+    /** Real filesystem path of a File coming from an OS drag & drop (empty string when unavailable). */
+    getPath: (file: File) => string;
+  };
+  shell: {
+    openExternal: (url: string) => Promise<boolean>;
+  };
+  app: {
+    info: () => Promise<{ version: string; workspaceDir: string; platform: string }>;
+  };
+  window: {
+    minimize: () => Promise<boolean>;
+    toggleMaximize: () => Promise<boolean>;
+    isMaximized: () => Promise<boolean>;
+    getZoom?: () => Promise<number>;
+    setZoom?: (factor: number) => Promise<number>;
+    getTheme?: () => Promise<ThemeMode>;
+    setTheme?: (theme: ThemeMode) => Promise<ThemeMode>;
+    close: () => Promise<boolean>;
+    closeNow: () => Promise<boolean>;
+    onBeforeClose: (callback: () => void) => () => void;
+    onMaximizedChange: (callback: (value: boolean) => void) => () => void;
+    onZoomChange?: (callback: (factor: number) => void) => () => void;
+  };
+}
+
+declare global {
+  interface Window {
+    mila?: MilaBridge;
+  }
+}
+
+export type Selection =
+  | { kind: "card"; id: string; columnId?: string }
+  | { kind: "column"; id: string }
+  | { kind: "connector"; id: string }
+  | null;

@@ -1,0 +1,26 @@
+# Local workspace, preferences and backups
+workspace/
+Mila Workspace/
+SuperNote Workspace/
+workspace.json
+board.json
+supernote-config.json
+mila-config.json
+.env
+.env.*
+*.key
+*.pem
+*.pfx
+
+# Dependencies, builds and temporary files
+node_modules/
+dist/
+release/
+tests/.tmp/
+*.log
+*.tsbuildinfo
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/

@@ -1,0 +1,1528 @@
+import { create } from "zustand";
+import type {
+  BoardDoc,
+  BoardNode,
+  Camera,
+  Card,
+  CardColor,
+  ColumnTone,
+  Connector,
+  ConnectorLineStyle,
+  ConnectorSide,
+  MilaBridge,
+  Selection,
+  ThemeMode,
+  WorkspaceIndex,
+} from "../types";
+import {
+  clamp,
+  cloneCardWithNewIds,
+  COLUMN_MAX_WIDTH,
+  COLUMN_MIN_WIDTH,
+  COLUMN_WIDTH,
+  createColumn,
+  createDoc,
+  createFolder,
+  createFreeCard,
+  createImage,
+  createLink,
+  createNote,
+  createTodo,
+  currentBoard,
+  findCardInBoard,
+  findItemLocation,
+  FOLDER_SIZE,
+  formatRelativeTime,
+  hasConnectableEndpoint,
+  NOTE_WIDTH,
+  normalizeBoardDoc,
+  normalizeUrl,
+  resolveChain,
+  round,
+  topColumnY,
+  uid,
+} from "../lib/model";
+import { buildBlankBoard } from "../lib/templates";
+import { snapColumnPosition } from "../lib/columnSnap";
+
+export type ViewMode = "home" | "board";
+export type SaveStatus = "saved" | "saving" | "error";
+export type ToolCardType = "note" | "todo" | "link" | "folder" | "doc" | "image";
+
+export interface FocusRequest {
+  cardId: string;
+  field: "title" | "body" | "item" | "url" | "caption";
+  itemId?: string;
+  nonce: number;
+}
+
+export interface ToastState {
+  id: number;
+  message: string;
+}
+
+interface HistoryState {
+  past: BoardNode[];
+  future: BoardNode[];
+}
+
+interface StoreState {
+  ready: boolean;
+  bootError: string | null;
+  info: { version: string; workspaceDir: string; platform: string } | null;
+  index: WorkspaceIndex | null;
+  view: ViewMode;
+  doc: BoardDoc | null;
+  pathIds: string[];
+  history: HistoryState;
+  selection: Selection;
+  /** Ids of free-canvas cards/folders currently multi-selected. */
+  selectedCardIds: string[];
+  /** Ids of columns currently multi-selected (for group move, align, recolor, duplicate, delete). */
+  selectedColumnIds: string[];
+  /** When false (default), left-dragging blank canvas draws a box selection; when true, left-dragging pans. */
+  panMode: boolean;
+  theme: ThemeMode;
+  saveStatus: SaveStatus;
+  editBase: BoardNode | null;
+  focusRequest: FocusRequest | null;
+  toast: ToastState | null;
+  viewport: { w: number; h: number };
+  /** Id of the long-form note (doc card) currently open in its own full page editor, if any. */
+  openDocId: string | null;
+
+  init: () => Promise<void>;
+  setViewport: (w: number, h: number) => void;
+  createBlankBoard: () => Promise<string | null>;
+  openBoard: (id: string) => Promise<void>;
+  goHome: () => Promise<void>;
+  deleteBoard: (id: string) => Promise<void>;
+  renameBoard: (id: string, title: string) => Promise<void>;
+  renameWorkspace: (name: string) => Promise<void>;
+  enterFolder: (cardId: string) => void;
+  navigateToPath: (ids: string[]) => void;
+
+  select: (selection: Selection) => void;
+  toggleSelectFreeCard: (cardId: string) => void;
+  toggleSelectColumn: (columnId: string) => void;
+  setSelectedFreeCards: (cardIds: string[]) => void;
+  setMultiSelection: (cardIds: string[], columnIds?: string[]) => void;
+  setPanMode: (active: boolean) => void;
+  setTheme: (theme: ThemeMode, persist?: boolean) => void;
+  toggleTheme: () => void;
+  clearSelection: () => void;
+  beginEdit: () => void;
+  endEdit: () => void;
+  applyChange: (
+    mutator: (board: BoardNode, root: BoardNode) => void,
+    options?: { base?: BoardNode | null; textEdit?: boolean; keepEditBase?: boolean },
+  ) => boolean;
+  updateCard: (
+    cardId: string,
+    columnId: string | undefined,
+    mutate: (card: Card) => void,
+    textEdit?: boolean,
+  ) => boolean;
+  /**
+   * Live-update a long-form note (doc card) while its page editor is open. Every call between
+   * `beginEdit()` and `endEdit()` shares the same undo snapshot, so a whole editing session is one step.
+   */
+  updateDoc: (cardId: string, patch: { title?: string; markdown?: string }) => boolean;
+  /** Open a doc card in the separate full-page note editor. */
+  openDoc: (cardId: string) => void;
+  closeDoc: () => void;
+  renameCurrentBoard: (title: string) => void;
+  addFreeNoteAt: (worldX: number, worldY: number) => void;
+  addAtCenter: (type: "note" | "todo" | "link" | "folder" | "doc" | "column" | "image") => Promise<void>;
+  /**
+   * Drop a new card at a world point on the free canvas (centred on the pointer).
+   * For image cards, pass `presetAsset` when the file was already imported (e.g. dropped from Explorer).
+   */
+  addFreeCardAt: (type: ToolCardType, worldX: number, worldY: number, presetAsset?: string) => Promise<void>;
+  /** Add a card to a column; `index` is the slot (before the card currently at that index), omitted = append. */
+  addCardToColumn: (columnId: string, type: ToolCardType, index?: number, presetAsset?: string) => Promise<void>;
+  /** Create a column with its top-left corner near a world point (toolbar drag & drop). */
+  addColumnAt: (worldX: number, worldY: number) => void;
+  addColumnAtEnd: () => void;
+  addTodoItem: (cardId: string, columnId: string | undefined, afterItemId?: string) => void;
+  moveFreeCard: (cardId: string, x: number, y: number) => void;
+  moveFreeCards: (updates: Array<{ id: string; x: number; y: number }>, toastMessage?: string) => void;
+  moveBoardItems: (
+    cardUpdates: Array<{ id: string; x: number; y: number }>,
+    columnUpdates: Array<{ id: string; x: number; y: number }>,
+    toastMessage?: string,
+  ) => void;
+  batchSetColor: (color: CardColor) => void;
+  batchDuplicate: () => void;
+  /** Move a card into a column at an index, or out onto the free canvas. Works for cards from either place. */
+  moveCardTo: (
+    cardId: string,
+    target: { kind: "column"; columnId: string; index: number } | { kind: "free"; x: number; y: number },
+  ) => void;
+  moveColumn: (columnId: string, x: number, y: number) => void;
+  resizeColumn: (columnId: string, width: number) => void;
+  toggleColumnCollapsed: (columnId: string) => void;
+  /**
+   * Link two cards on the current board. Cards can have many incoming and outgoing lines; only an
+   * identical from/side → to/side connection is rejected ("exists").
+   */
+  addConnector: (fromId: string, fromSide: ConnectorSide, toId: string, toSide: ConnectorSide) => "added" | "exists" | "invalid";
+  reverseConnector: (connectorId: string) => void;
+  /** Restyle a connector: color (null = default), thickness (1–8 px) and solid/dashed/dotted. */
+  updateConnector: (
+    connectorId: string,
+    patch: { color?: string | null; width?: number; lineStyle?: ConnectorLineStyle },
+  ) => void;
+  /**
+   * Drag one end of an existing connector to another card / another edge.
+   * `end` = "from" (tail) or "to" (arrow head); the other end stays where it is.
+   */
+  moveConnectorEndpoint: (
+    connectorId: string,
+    end: "from" | "to",
+    cardId: string,
+    side: ConnectorSide,
+  ) => "updated" | "unchanged" | "exists" | "invalid";
+  deleteSelection: () => void;
+  duplicateCard: (cardId: string, columnId?: string) => void;
+  chooseImageForCard: (cardId: string, columnId?: string) => Promise<void>;
+  setCamera: (camera: Camera) => void;
+  undo: () => void;
+  redo: () => void;
+  saveNow: () => Promise<void>;
+  flushSave: () => Promise<void>;
+  showToast: (message: string) => void;
+  requestFocus: (cardId: string, field: FocusRequest["field"], itemId?: string) => void;
+  clearFocus: () => void;
+}
+
+function bridge(): MilaBridge {
+  if (!window.mila) throw new Error("Mila 桌面桥接不可用，请通过 Electron 启动应用。");
+  return window.mila;
+}
+
+let saveTimer: number | null = null;
+let toastTimer: number | null = null;
+let changeVersion = 0;
+let savedVersion = 0;
+let focusNonce = 0;
+let inFlightSave: Promise<void> | null = null;
+let needsAnotherSave = false;
+
+function scheduleSave(): void {
+  if (saveTimer !== null) window.clearTimeout(saveTimer);
+  saveTimer = window.setTimeout(() => {
+    saveTimer = null;
+    void useWorkspace.getState().saveNow();
+  }, 450);
+}
+
+function clearSaveTimer(): void {
+  if (saveTimer !== null) {
+    window.clearTimeout(saveTimer);
+    saveTimer = null;
+  }
+}
+
+async function flushSaveQueue(): Promise<void> {
+  do {
+    needsAnotherSave = false;
+    const state = useWorkspace.getState();
+    if (!state.doc) return;
+    const version = changeVersion;
+    const snapshot = structuredClone(state.doc);
+    try {
+      const res = await bridge().boards.save({ id: snapshot.id, doc: snapshot });
+      useWorkspace.setState({ index: res.index });
+      if (version === changeVersion) {
+        savedVersion = version;
+        useWorkspace.setState({ saveStatus: "saved" });
+      } else {
+        needsAnotherSave = true;
+      }
+    } catch (error) {
+      console.error("[Mila] 保存失败", error);
+      useWorkspace.setState({ saveStatus: "error" });
+      useWorkspace.getState().showToast("保存失败，请检查磁盘空间或文件权限");
+      return;
+    }
+  } while (needsAnotherSave);
+}
+
+/** Build a fresh card for a toolbar tool. Image asks for a file first and returns null when cancelled. */
+async function buildToolCard(
+  type: ToolCardType,
+  presetAsset?: string,
+): Promise<{ card: Card; focusField: FocusRequest["field"] | null } | null> {
+  switch (type) {
+    case "note":
+      return { card: createNote("", "", "white"), focusField: "title" };
+    case "todo":
+      return { card: createTodo("", [["", false]], "white"), focusField: "title" };
+    case "link":
+      return { card: createLink("", "", "", "white"), focusField: "url" };
+    case "folder":
+      return { card: createFolder("新建文件夹", undefined, "white"), focusField: null };
+    case "doc":
+      return { card: createDoc("", "", "white"), focusField: "title" };
+    case "image": {
+      if (presetAsset) return { card: createImage(presetAsset, "", "white"), focusField: null };
+      try {
+        const picked = await bridge().assets.pickImage();
+        if (!picked) return null;
+        return { card: createImage(picked.asset, "", "white"), focusField: null };
+      } catch (error) {
+        console.error("[Mila] 选择图片失败", error);
+        useWorkspace.getState().showToast("选择图片失败");
+        return null;
+      }
+    }
+  }
+}
+
+function cameraOf(state: Pick<StoreState, "doc" | "pathIds">): Camera | null {
+  if (!state.doc) return null;
+  const boardId = state.pathIds[state.pathIds.length - 1] ?? state.doc.root.id;
+  if (boardId === state.doc.root.id) return state.doc.view ?? null;
+  return state.doc.views?.[boardId] ?? null;
+}
+
+export function selectCurrentBoard(state: Pick<StoreState, "doc" | "pathIds">): BoardNode | null {
+  if (!state.doc) return null;
+  return currentBoard(state.doc.root, state.pathIds);
+}
+
+export function selectCamera(state: Pick<StoreState, "doc" | "pathIds">): Camera | null {
+  return cameraOf(state);
+}
+
+export function selectFocusRequest(state: Pick<StoreState, "focusRequest">): FocusRequest | null {
+  return state.focusRequest;
+}
+
+function uniqueTitle(base: string, index: WorkspaceIndex): string {
+  const titles = new Set(Object.values(index.summaries).map((s) => s.title));
+  if (!titles.has(base)) return base;
+  let n = 2;
+  while (titles.has(`${base} ${n}`)) n += 1;
+  return `${base} ${n}`;
+}
+
+function readInitialTheme(): ThemeMode {
+  try {
+    const saved = window.localStorage?.getItem("mila:theme");
+    return saved === "dark" ? "dark" : "light";
+  } catch {
+    return "light";
+  }
+}
+
+function applyDocumentTheme(theme: ThemeMode): void {
+  try {
+    document.documentElement.dataset.theme = theme;
+    const meta = document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]');
+    if (meta) meta.content = theme;
+    window.localStorage?.setItem("mila:theme", theme);
+  } catch {
+    /* ignore in node test env */
+  }
+}
+
+export const useWorkspace = create<StoreState>((set, get) => ({
+  ready: false,
+  bootError: null,
+  info: null,
+  index: null,
+  view: "home",
+  doc: null,
+  pathIds: [],
+  history: { past: [], future: [] },
+  selection: null,
+  selectedCardIds: [],
+  selectedColumnIds: [],
+  panMode: false,
+  theme: readInitialTheme(),
+  saveStatus: "saved",
+  editBase: null,
+  focusRequest: null,
+  toast: null,
+  viewport: { w: 1200, h: 800 },
+  openDocId: null,
+
+  init: async () => {
+    try {
+      const api = bridge();
+      const [payload, info, savedTheme] = await Promise.all([
+        api.workspace.load(),
+        api.app.info(),
+        api.window?.getTheme ? api.window.getTheme().catch(() => readInitialTheme()) : Promise.resolve(readInitialTheme()),
+      ]);
+      const theme: ThemeMode = savedTheme === "dark" ? "dark" : "light";
+      applyDocumentTheme(theme);
+      let index = payload.index;
+      let doc: BoardDoc | null = null;
+      if (index.boardOrder.length === 0) {
+        // First launch: go straight into a clean, empty canvas with the left toolbar.
+        const built = buildBlankBoard("未命名画板");
+        const created = await api.boards.create({ title: built.title, color: built.color, root: built.root });
+        index = created.index;
+        doc = normalizeBoardDoc(created.doc);
+      } else {
+        // Like reopening a note in Obsidian: jump back into the most recent board.
+        const recentId = index.recent[0] ?? index.boardOrder[0];
+        try {
+          doc = normalizeBoardDoc(await api.boards.load(recentId));
+        } catch {
+          doc = null;
+        }
+      }
+      savedVersion = changeVersion;
+      set({
+        ready: true,
+        bootError: null,
+        info,
+        index,
+        theme,
+        view: doc ? "board" : "home",
+        doc,
+        pathIds: doc ? [doc.root.id] : [],
+        history: { past: [], future: [] },
+        selection: null,
+        selectedCardIds: [],
+        selectedColumnIds: [],
+        panMode: false,
+        saveStatus: "saved",
+        editBase: null,
+        focusRequest: null,
+        openDocId: null,
+      });
+    } catch (error) {
+      console.error("[Mila] 初始化失败", error);
+      set({ ready: true, bootError: error instanceof Error ? error.message : String(error) });
+    }
+  },
+
+  setViewport: (w, h) => {
+    const current = get().viewport;
+    if (Math.abs(current.w - w) < 1 && Math.abs(current.h - h) < 1) return;
+    set({ viewport: { w, h } });
+  },
+
+  createBlankBoard: async () => {
+    try {
+      const api = bridge();
+      // Make sure anything pending from a previously open board is saved first.
+      if (get().doc) await get().flushSave();
+      const currentIndex = get().index;
+      const built = buildBlankBoard("未命名画板");
+      if (currentIndex) built.root.title = uniqueTitle(built.root.title, currentIndex);
+      const res = await api.boards.create({ title: built.root.title, color: built.color, root: built.root });
+      const doc = normalizeBoardDoc(res.doc);
+      savedVersion = changeVersion;
+      set({
+        index: res.index,
+        view: "board",
+        doc,
+        pathIds: [doc.root.id],
+        history: { past: [], future: [] },
+        selection: null,
+        selectedCardIds: [],
+        selectedColumnIds: [],
+        panMode: false,
+        saveStatus: "saved",
+        editBase: null,
+        focusRequest: null,
+        openDocId: null,
+      });
+      get().showToast("已新建空白画板");
+      return doc.id;
+    } catch (error) {
+      console.error("[Mila] 创建画板失败", error);
+      get().showToast("创建画板失败，请稍后重试");
+      return null;
+    }
+  },
+
+  openBoard: async (id) => {
+    try {
+      if (get().doc) await get().flushSave();
+      const api = bridge();
+      const raw = await api.boards.load(id);
+      const doc = normalizeBoardDoc(raw);
+      savedVersion = changeVersion;
+      set({
+        view: "board",
+        doc,
+        pathIds: [doc.root.id],
+        history: { past: [], future: [] },
+        selection: null,
+        selectedCardIds: [],
+        selectedColumnIds: [],
+        panMode: false,
+        saveStatus: "saved",
+        editBase: null,
+        focusRequest: null,
+        openDocId: null,
+      });
+    } catch (error) {
+      console.error("[Mila] 打开画板失败", error);
+      get().showToast("打开画板失败，文件可能已损坏");
+    }
+  },
+
+  goHome: async () => {
+    if (get().view === "home") return;
+    await get().flushSave();
+    set({
+      view: "home",
+      doc: null,
+      pathIds: [],
+      history: { past: [], future: [] },
+      selection: null,
+      selectedCardIds: [],
+      selectedColumnIds: [],
+      panMode: false,
+      editBase: null,
+      focusRequest: null,
+      saveStatus: "saved",
+      openDocId: null,
+    });
+  },
+
+  deleteBoard: async (id) => {
+    try {
+      const res = await bridge().boards.delete(id);
+      const state = get();
+      if (state.doc?.id === id) {
+        set({
+          index: res.index,
+          view: "home",
+          doc: null,
+          pathIds: [],
+          history: { past: [], future: [] },
+          selection: null,
+          selectedCardIds: [],
+          selectedColumnIds: [],
+          panMode: false,
+          editBase: null,
+          focusRequest: null,
+          openDocId: null,
+        });
+      } else {
+        set({ index: res.index });
+      }
+      get().showToast("画板已移到工作区的 trash 文件夹");
+    } catch (error) {
+      console.error("[Mila] 删除画板失败", error);
+      get().showToast("删除画板失败");
+    }
+  },
+
+  renameBoard: async (id, title) => {
+    const clean = title.trim() || "未命名画板";
+    const state = get();
+    if (state.doc?.id === id) {
+      get().applyChange((board) => {
+        board.title = clean;
+      });
+      return;
+    }
+    try {
+      const api = bridge();
+      const doc = normalizeBoardDoc(await api.boards.load(id));
+      doc.root.title = clean;
+      doc.title = clean;
+      const res = await api.boards.save({ id, doc });
+      set({ index: res.index });
+      get().showToast(`已重命名为「${clean}」`);
+    } catch (error) {
+      console.error("[Mila] 重命名画板失败", error);
+      get().showToast("重命名失败");
+    }
+  },
+
+  renameWorkspace: async (name) => {
+    try {
+      const res = await bridge().workspace.rename(name);
+      set({ index: res.index });
+    } catch {
+      get().showToast("重命名工作区失败");
+    }
+  },
+
+  enterFolder: (cardId) => {
+    const state = get();
+    if (!state.doc) return;
+    const board = currentBoard(state.doc.root, state.pathIds);
+    const card = findCardInBoard(board, cardId);
+    if (!card || card.type !== "folder") return;
+    const ids = [...state.pathIds, card.board.id];
+    const chain = resolveChain(state.doc.root, ids);
+    set({
+      pathIds: chain.map((b) => b.id),
+      selection: null,
+      selectedCardIds: [],
+      selectedColumnIds: [],
+      panMode: false,
+      editBase: null,
+      focusRequest: null,
+      history: { past: [], future: [] },
+      openDocId: null,
+    });
+  },
+
+  navigateToPath: (ids) => {
+    const state = get();
+    if (!state.doc) return;
+    const chain = resolveChain(state.doc.root, ids);
+    set({
+      pathIds: chain.map((b) => b.id),
+      selection: null,
+      selectedCardIds: [],
+      selectedColumnIds: [],
+      panMode: false,
+      editBase: null,
+      focusRequest: null,
+      openDocId: null,
+    });
+  },
+
+  openDoc: (cardId) => {
+    const state = get();
+    if (!state.doc) return;
+    const board = currentBoard(state.doc.root, state.pathIds);
+    const card = findCardInBoard(board, cardId);
+    if (!card || card.type !== "doc") return;
+    set({ openDocId: cardId, selection: { kind: "card", id: cardId }, selectedCardIds: [], selectedColumnIds: [] });
+  },
+
+  closeDoc: () => {
+    if (get().openDocId !== null) set({ openDocId: null });
+  },
+
+  select: (selection) =>
+    set({
+      selection,
+      selectedCardIds: selection?.kind === "card" && !selection.columnId ? [selection.id] : [],
+      selectedColumnIds: selection?.kind === "column" ? [selection.id] : [],
+    }),
+
+  toggleSelectFreeCard: (cardId) => {
+    const state = get();
+    if (!state.doc) return;
+    const board = currentBoard(state.doc.root, state.pathIds);
+    if (!board.freeCards.some((f) => f.card.id === cardId)) return;
+    const cards = new Set(state.selectedCardIds);
+    const cols = new Set(state.selectedColumnIds);
+    if (cards.size === 0 && cols.size === 0 && state.selection) {
+      if (state.selection.kind === "card" && !state.selection.columnId && board.freeCards.some((f) => f.card.id === state.selection!.id)) {
+        cards.add(state.selection.id);
+      } else if (state.selection.kind === "column" && board.columns.some((c) => c.id === state.selection!.id)) {
+        cols.add(state.selection.id);
+      }
+    }
+    if (cards.has(cardId)) cards.delete(cardId);
+    else cards.add(cardId);
+    const nextCards = Array.from(cards);
+    const nextCols = Array.from(cols);
+    const nextSel: Selection =
+      nextCards.length > 0
+        ? { kind: "card", id: nextCards[nextCards.length - 1] }
+        : nextCols.length > 0
+          ? { kind: "column", id: nextCols[nextCols.length - 1] }
+          : null;
+    set({ selectedCardIds: nextCards, selectedColumnIds: nextCols, selection: nextSel });
+  },
+
+  toggleSelectColumn: (columnId) => {
+    const state = get();
+    if (!state.doc) return;
+    const board = currentBoard(state.doc.root, state.pathIds);
+    if (!board.columns.some((c) => c.id === columnId)) return;
+    const cards = new Set(state.selectedCardIds);
+    const cols = new Set(state.selectedColumnIds);
+    if (cards.size === 0 && cols.size === 0 && state.selection) {
+      if (state.selection.kind === "card" && !state.selection.columnId && board.freeCards.some((f) => f.card.id === state.selection!.id)) {
+        cards.add(state.selection.id);
+      } else if (state.selection.kind === "column" && board.columns.some((c) => c.id === state.selection!.id)) {
+        cols.add(state.selection.id);
+      }
+    }
+    if (cols.has(columnId)) cols.delete(columnId);
+    else cols.add(columnId);
+    const nextCards = Array.from(cards);
+    const nextCols = Array.from(cols);
+    const nextSel: Selection =
+      nextCols.length > 0
+        ? { kind: "column", id: nextCols[nextCols.length - 1] }
+        : nextCards.length > 0
+          ? { kind: "card", id: nextCards[nextCards.length - 1] }
+          : null;
+    set({ selectedCardIds: nextCards, selectedColumnIds: nextCols, selection: nextSel });
+  },
+
+  setSelectedFreeCards: (cardIds) => {
+    get().setMultiSelection(cardIds, []);
+  },
+
+  setMultiSelection: (cardIds, columnIds = []) => {
+    const state = get();
+    if (!state.doc) return;
+    const board = currentBoard(state.doc.root, state.pathIds);
+    const validCards = new Set(board.freeCards.map((f) => f.card.id));
+    const validCols = new Set(board.columns.map((c) => c.id));
+    const uniqueCards = Array.from(new Set(cardIds)).filter((id) => validCards.has(id));
+    const uniqueCols = Array.from(new Set(columnIds)).filter((id) => validCols.has(id));
+    const nextSel: Selection =
+      uniqueCards.length > 0
+        ? { kind: "card", id: uniqueCards[uniqueCards.length - 1] }
+        : uniqueCols.length > 0
+          ? { kind: "column", id: uniqueCols[uniqueCols.length - 1] }
+          : null;
+    set({ selectedCardIds: uniqueCards, selectedColumnIds: uniqueCols, selection: nextSel });
+  },
+
+  setPanMode: (active) => set({ panMode: active }),
+
+  setTheme: (theme, persist = true) => {
+    const mode: ThemeMode = theme === "dark" ? "dark" : "light";
+    applyDocumentTheme(mode);
+    set({ theme: mode });
+    if (persist) {
+      void window.mila?.window?.setTheme?.(mode);
+    }
+  },
+
+  toggleTheme: () => {
+    const next: ThemeMode = get().theme === "dark" ? "light" : "dark";
+    get().setTheme(next, true);
+    get().showToast(next === "dark" ? "已切换为暗色模式" : "已切换为亮色模式");
+  },
+
+  clearSelection: () => {
+    if (get().selection !== null || get().selectedCardIds.length > 0 || get().selectedColumnIds.length > 0) {
+      set({ selection: null, selectedCardIds: [], selectedColumnIds: [] });
+    }
+  },
+
+  beginEdit: () => {
+    const state = get();
+    if (!state.doc || state.editBase !== null) return;
+    set({ editBase: structuredClone(state.doc.root) });
+  },
+
+  endEdit: () => {
+    if (get().editBase !== null) set({ editBase: null });
+  },
+
+  applyChange: (mutator, options = {}) => {
+    const state = get();
+    if (!state.doc) return false;
+    const before = state.doc.root;
+    const base = options.base ?? before;
+    const nextRoot = structuredClone(before);
+    const target = currentBoard(nextRoot, state.pathIds);
+    mutator(target, nextRoot);
+    if (JSON.stringify(nextRoot) === JSON.stringify(before)) {
+      if (state.editBase !== null && !options.keepEditBase) set({ editBase: null });
+      return false;
+    }
+    if (options.textEdit) {
+      // Use the snapshot captured on focus, so an entire text edit is one undo step. With
+      // `keepEditBase` (live long-form note editing) that snapshot stays alive for the whole session
+      // and is only pushed to history once, no matter how many keystrokes / autosaves happen.
+      const editBase = state.editBase ?? base;
+      const past = [...state.history.past];
+      if (!options.keepEditBase || past[past.length - 1] !== editBase) {
+        past.push(editBase);
+        if (past.length > 60) past.shift();
+      }
+      const doc: BoardDoc = {
+        ...state.doc,
+        root: nextRoot,
+        title: nextRoot.title || state.doc.title,
+        updatedAt: Date.now(),
+      };
+      changeVersion += 1;
+      set({
+        doc,
+        history: { past, future: [] },
+        editBase: options.keepEditBase ? editBase : null,
+        saveStatus: "saving",
+      });
+      scheduleSave();
+      return true;
+    }
+    const past = [...state.history.past, base];
+    if (past.length > 60) past.shift();
+    const doc: BoardDoc = {
+      ...state.doc,
+      root: nextRoot,
+      title: nextRoot.title || state.doc.title,
+      updatedAt: Date.now(),
+    };
+    changeVersion += 1;
+    set({
+      doc,
+      history: { past, future: [] },
+      editBase: null,
+      focusRequest: null,
+      saveStatus: "saving",
+    });
+    scheduleSave();
+    return true;
+  },
+
+  updateCard: (cardId, _columnId, mutate, textEdit = false) => {
+    return get().applyChange(
+      (board) => {
+        const card = findCardInBoard(board, cardId);
+        if (card) mutate(card);
+      },
+      textEdit ? { textEdit: true } : {},
+    );
+  },
+
+  updateDoc: (cardId, patch) =>
+    get().applyChange(
+      (board) => {
+        const card = findCardInBoard(board, cardId);
+        if (!card || card.type !== "doc") return;
+        if (patch.title !== undefined) card.title = patch.title;
+        if (patch.markdown !== undefined) card.markdown = patch.markdown;
+      },
+      { textEdit: true, keepEditBase: true },
+    ),
+
+  renameCurrentBoard: (title) => {
+    const clean = title.trim() || "未命名画板";
+    get().applyChange((board) => {
+      board.title = clean;
+    });
+  },
+
+  requestFocus: (cardId, field, itemId) => {
+    focusNonce += 1;
+    set({ focusRequest: { cardId, field, itemId, nonce: focusNonce } });
+  },
+  clearFocus: () => {
+    if (get().focusRequest !== null) set({ focusRequest: null });
+  },
+
+  addFreeNoteAt: (worldX, worldY) => {
+    const state = get();
+    if (!state.doc) return;
+    const card = createNote("", "", "white");
+    const free = createFreeCard(card, round(worldX - 26), round(worldY - 20), 264);
+    state.applyChange((board) => {
+      board.freeCards.push(free);
+    });
+    set({ selection: { kind: "card", id: card.id } });
+    state.requestFocus(card.id, "title");
+  },
+
+  addAtCenter: async (type) => {
+    const state = get();
+    if (!state.doc) return;
+    const board = currentBoard(state.doc.root, state.pathIds);
+    const cam = cameraOf(state) ?? { x: 56, y: 48, zoom: 1 };
+    const { w, h } = state.viewport;
+    const centerX = (w / 2 - cam.x) / cam.zoom;
+    const centerY = (h / 2 - cam.y) / cam.zoom;
+    const cascade = ((board.freeCards.length % 6) - 2.5) * 22;
+
+    if (type === "column") {
+      get().addColumnAtEnd();
+      return;
+    }
+
+    const built = await buildToolCard(type);
+    if (!built) return;
+    const { card, focusField } = built;
+    const width = type === "folder" ? FOLDER_SIZE : NOTE_WIDTH;
+    const heightGuess = type === "note" ? 130 : type === "folder" ? FOLDER_SIZE : type === "image" ? 260 : type === "doc" ? 190 : 160;
+
+    const x = round(centerX - width / 2 + cascade);
+    const y = round(centerY - heightGuess / 2 + cascade);
+    const free = createFreeCard(card, x, y, width);
+    state.applyChange((current) => {
+      current.freeCards.push(free);
+    });
+    set({ selection: { kind: "card", id: card.id } });
+    if (focusField) state.requestFocus(card.id, focusField);
+    if (type === "folder") state.showToast("已新建文件夹 · 点击名字可重命名，双击图标进入");
+    if (type === "doc") state.showToast("已新建笔记 · 双击卡片打开笔记页面（Markdown / 图片 / 公式）");
+  },
+
+  addFreeCardAt: async (type, worldX, worldY, presetAsset) => {
+    const state = get();
+    if (!state.doc) return;
+    const built = await buildToolCard(type, presetAsset);
+    if (!built) return;
+    const { card, focusField } = built;
+    const width = type === "folder" ? FOLDER_SIZE : NOTE_WIDTH;
+    // Centre the new item on the pointer; a folder's icon tile is what sits under the cursor.
+    const x = round(type === "folder" ? worldX - FOLDER_SIZE / 2 : worldX - width / 2);
+    const y = round(type === "folder" ? worldY - 50 : worldY - 46);
+    const free = createFreeCard(card, x, y, width);
+    state.applyChange((current) => {
+      current.freeCards.push(free);
+    });
+    set({ selection: { kind: "card", id: card.id } });
+    if (focusField) state.requestFocus(card.id, focusField);
+    if (type === "folder") state.showToast("已新建文件夹 · 点击名字可重命名，双击图标进入");
+    if (type === "doc") state.showToast("已新建笔记 · 双击卡片打开笔记页面（Markdown / 图片 / 公式）");
+  },
+
+  addCardToColumn: async (columnId, type, index, presetAsset) => {
+    const state = get();
+    if (!state.doc) return;
+    const board = currentBoard(state.doc.root, state.pathIds);
+    const column = board.columns.find((c) => c.id === columnId);
+    if (!column) return;
+    const built = await buildToolCard(type, presetAsset);
+    if (!built) return;
+    const { card, focusField } = built;
+    const at = typeof index === "number" ? Math.max(0, Math.min(column.cards.length, Math.round(index))) : column.cards.length;
+    state.applyChange((current) => {
+      const col = current.columns.find((c) => c.id === columnId);
+      if (col) col.cards.splice(at, 0, card);
+    });
+    set({ selection: { kind: "card", id: card.id, columnId } });
+    if (focusField) state.requestFocus(card.id, focusField);
+    if (type === "folder") state.showToast("已新建文件夹 · 点击名字可重命名，双击图标进入");
+    if (type === "doc") state.showToast("已新建笔记 · 双击卡片打开笔记页面（Markdown / 图片 / 公式）");
+  },
+
+  addColumnAt: (worldX, worldY) => {
+    const state = get();
+    if (!state.doc) return;
+    const board = currentBoard(state.doc.root, state.pathIds);
+    // Dropping a new column near an existing one snaps it flush beside it with the same small gap.
+    const snap = snapColumnPosition(
+      { id: "new-column", x: round(worldX - 28), y: round(worldY - 20), width: COLUMN_WIDTH },
+      board.columns.map((c) => ({ id: c.id, x: c.x, y: c.y, width: c.width })),
+    );
+    const column = createColumn("新分组", [], "plain", {
+      x: snap.x,
+      y: snap.y,
+      width: COLUMN_WIDTH,
+    });
+    state.applyChange((current) => {
+      current.columns.push(column);
+    });
+    set({ selection: { kind: "column", id: column.id } });
+  },
+
+  addColumnAtEnd: () => {
+    const state = get();
+    if (!state.doc) return;
+    const board = currentBoard(state.doc.root, state.pathIds);
+    const maxRight = board.columns.length > 0 ? Math.max(...board.columns.map((c) => c.x + c.width)) + 18 : 0;
+    const top = board.columns.length > 0 ? topColumnY(board) : 0;
+    const column = createColumn("新分组", [], "plain", { x: maxRight, y: top, width: COLUMN_WIDTH });
+    state.applyChange((current) => {
+      current.columns.push(column);
+    });
+    set({ selection: { kind: "column", id: column.id } });
+
+    // If the new column would land outside the viewport, glide the camera just enough to show it
+    // (plus the "添加分组" button that follows it on the right).
+    const cam = cameraOf(get()) ?? { x: 64, y: 56, zoom: 1 };
+    const { w, h } = get().viewport;
+    let x = cam.x;
+    let y = cam.y;
+    const rightMargin = 172;
+    const right = column.x + column.width;
+    if (right > (w - rightMargin - x) / cam.zoom) x = w - rightMargin - right * cam.zoom;
+    if (column.x < (28 - x) / cam.zoom) x = 28 - column.x * cam.zoom;
+    const bottom = column.y + 260;
+    if (bottom > (h - 80 - y) / cam.zoom) y = h - 80 - bottom * cam.zoom;
+    if (column.y < (20 - y) / cam.zoom) y = 20 - column.y * cam.zoom;
+    if (Math.abs(x - cam.x) > 1 || Math.abs(y - cam.y) > 1) {
+      get().setCamera({ x, y, zoom: cam.zoom });
+    }
+  },
+
+  addTodoItem: (cardId, _columnId, afterItemId) => {
+    const state = get();
+    const item = { id: uid("item"), text: "", done: false };
+    state.applyChange((board) => {
+      const card = findCardInBoard(board, cardId);
+      if (card?.type !== "todo") return;
+      if (afterItemId) {
+        const idx = card.items.findIndex((it) => it.id === afterItemId);
+        card.items.splice(idx >= 0 ? idx + 1 : card.items.length, 0, item);
+      } else {
+        card.items.push(item);
+      }
+    });
+    state.requestFocus(cardId, "item", item.id);
+  },
+
+  moveFreeCard: (cardId, x, y) => {
+    get().applyChange((board) => {
+      const free = board.freeCards.find((f) => f.card.id === cardId);
+      if (free) {
+        free.x = round(x);
+        free.y = round(y);
+      }
+    });
+  },
+
+  moveFreeCards: (updates, toastMessage) => {
+    get().moveBoardItems(updates, [], toastMessage);
+  },
+
+  moveBoardItems: (cardUpdates, columnUpdates, toastMessage) => {
+    if (cardUpdates.length === 0 && columnUpdates.length === 0) return;
+    const cardsById = new Map(cardUpdates.map((u) => [u.id, u]));
+    const colsById = new Map(columnUpdates.map((u) => [u.id, u]));
+    const changed = get().applyChange((board) => {
+      for (const free of board.freeCards) {
+        const next = cardsById.get(free.card.id);
+        if (next) {
+          free.x = round(next.x);
+          free.y = round(next.y);
+        }
+      }
+      for (const col of board.columns) {
+        const next = colsById.get(col.id);
+        if (next) {
+          col.x = round(next.x);
+          col.y = round(next.y);
+        }
+      }
+    });
+    if (changed && toastMessage) get().showToast(toastMessage);
+  },
+
+  batchSetColor: (color) => {
+    const state = get();
+    if (!state.doc) return;
+    const cardSet = new Set(state.selectedCardIds);
+    const colSet = new Set(state.selectedColumnIds);
+    if (cardSet.size === 0 && colSet.size === 0) return;
+    const tone: ColumnTone = color === "white" ? "plain" : color === "butter" ? "sand" : color;
+    const changed = state.applyChange((board) => {
+      for (const free of board.freeCards) {
+        if (cardSet.has(free.card.id)) free.card.color = color;
+      }
+      for (const col of board.columns) {
+        if (colSet.has(col.id)) col.tone = tone;
+      }
+    });
+    if (changed) state.showToast(`已更新 ${cardSet.size + colSet.size} 项配色`);
+  },
+
+  batchDuplicate: () => {
+    const state = get();
+    if (!state.doc) return;
+    const board = currentBoard(state.doc.root, state.pathIds);
+    const cardSet = new Set(state.selectedCardIds);
+    const colSet = new Set(state.selectedColumnIds);
+    if (cardSet.size + colSet.size === 0) {
+      if (state.selection?.kind === "card") {
+        state.duplicateCard(state.selection.id, state.selection.columnId);
+      }
+      return;
+    }
+    const idMap = new Map<string, string>();
+    const newFreeItems: Array<{ x: number; y: number; width: number; card: Card }> = [];
+    const newCols: Array<{
+      id: string;
+      title: string;
+      tone: ColumnTone;
+      x: number;
+      y: number;
+      width: number;
+      collapsed?: boolean;
+      cards: Card[];
+    }> = [];
+
+    for (const free of board.freeCards) {
+      if (!cardSet.has(free.card.id)) continue;
+      const copy = cloneCardWithNewIds(free.card);
+      idMap.set(free.card.id, copy.id);
+      const width = copy.type === "folder" ? FOLDER_SIZE : free.width || NOTE_WIDTH;
+      newFreeItems.push(createFreeCard(copy, round(free.x + 28), round(free.y + 28), width));
+    }
+    for (const col of board.columns) {
+      if (!colSet.has(col.id)) continue;
+      const nextColId = uid("col");
+      idMap.set(col.id, nextColId);
+      const clonedCards = col.cards.map((c) => {
+        const copy = cloneCardWithNewIds(c);
+        idMap.set(c.id, copy.id);
+        return copy;
+      });
+      newCols.push({
+        ...col,
+        id: nextColId,
+        x: round(col.x + 28),
+        y: round(col.y + 28),
+        cards: clonedCards,
+      });
+    }
+    const newConnectors: Connector[] = (board.connectors ?? []).flatMap((conn) => {
+      const from = idMap.get(conn.from);
+      const to = idMap.get(conn.to);
+      if (!from || !to) return [];
+      return [{ ...conn, id: uid("line"), from, to }];
+    });
+
+    if (newFreeItems.length === 0 && newCols.length === 0) return;
+    state.applyChange((current) => {
+      current.freeCards.push(...newFreeItems);
+      current.columns.push(...newCols);
+      if (newConnectors.length > 0) {
+        current.connectors = [...(current.connectors ?? []), ...newConnectors];
+      }
+    });
+    const nextCardIds = newFreeItems.map((f) => f.card.id);
+    const nextColIds = newCols.map((c) => c.id);
+    const nextSel: Selection =
+      nextCardIds.length > 0
+        ? { kind: "card", id: nextCardIds[nextCardIds.length - 1] }
+        : nextColIds.length > 0
+          ? { kind: "column", id: nextColIds[nextColIds.length - 1] }
+          : null;
+    set({ selectedCardIds: nextCardIds, selectedColumnIds: nextColIds, selection: nextSel });
+    state.showToast(`已批量复制 ${nextCardIds.length + nextColIds.length} 项`);
+  },
+
+  moveCardTo: (cardId, target) => {
+    const state = get();
+    if (!state.doc) return;
+    const board = currentBoard(state.doc.root, state.pathIds);
+    const loc = findItemLocation(board, cardId);
+    if (!loc) return;
+    const { card } = loc;
+
+    if (target.kind === "column") {
+      const destCol = board.columns.find((c) => c.id === target.columnId);
+      if (!destCol) return;
+      const sameColumn = loc.column?.id === destCol.id;
+      if (sameColumn) {
+        // `index` is expressed against the list without the dragged card.
+        const remaining = destCol.cards.filter((c) => c.id !== cardId);
+        const index = Math.max(0, Math.min(remaining.length, Math.round(target.index)));
+        const nextOrder = [...remaining];
+        nextOrder.splice(index, 0, card);
+        if (nextOrder.every((c, i) => c.id === destCol.cards[i]?.id)) return; // dropped right where it was
+        const copy = structuredClone(card);
+        state.applyChange((current) => {
+          const dest = current.columns.find((c) => c.id === target.columnId);
+          if (!dest) return;
+          dest.cards = dest.cards.filter((c) => c.id !== cardId);
+          dest.cards.splice(index, 0, copy);
+        });
+      } else {
+        const index = Math.max(0, Math.min(destCol.cards.length, Math.round(target.index)));
+        const copy = structuredClone(card);
+        state.applyChange((current) => {
+          if (loc.column) {
+            const src = current.columns.find((c) => c.id === loc.column!.id);
+            if (src) src.cards = src.cards.filter((c) => c.id !== cardId);
+          } else {
+            current.freeCards = current.freeCards.filter((f) => f.card.id !== cardId);
+          }
+          const dest = current.columns.find((c) => c.id === target.columnId);
+          if (dest) dest.cards.splice(index, 0, copy);
+        });
+      }
+      set({ selection: { kind: "card", id: cardId, columnId: target.columnId } });
+      return;
+    }
+
+    // Dropping onto the free canvas.
+    const fx = round(target.x);
+    const fy = round(target.y);
+    if (!loc.column) {
+      state.moveFreeCard(cardId, fx, fy);
+      return;
+    }
+    const width = card.type === "folder" ? FOLDER_SIZE : NOTE_WIDTH;
+    const copy = structuredClone(card);
+    state.applyChange((current) => {
+      const src = current.columns.find((c) => c.id === loc.column!.id);
+      if (src) src.cards = src.cards.filter((c) => c.id !== cardId);
+      current.freeCards.push(createFreeCard(copy, fx, fy, width));
+    });
+    set({ selection: { kind: "card", id: cardId } });
+  },
+
+  moveColumn: (columnId, x, y) => {
+    get().applyChange((board) => {
+      const col = board.columns.find((c) => c.id === columnId);
+      if (col) {
+        col.x = round(x);
+        col.y = round(y);
+      }
+    });
+  },
+
+  resizeColumn: (columnId, width) => {
+    get().applyChange((board) => {
+      const col = board.columns.find((c) => c.id === columnId);
+      if (col) col.width = Math.round(clamp(width, COLUMN_MIN_WIDTH, COLUMN_MAX_WIDTH));
+    });
+  },
+
+  toggleColumnCollapsed: (columnId) => {
+    get().applyChange((board) => {
+      const col = board.columns.find((c) => c.id === columnId);
+      if (col) col.collapsed = !col.collapsed;
+    });
+  },
+
+  addConnector: (fromId, fromSide, toId, toSide) => {
+    const state = get();
+    if (!state.doc || fromId === toId) return "invalid";
+    const board = currentBoard(state.doc.root, state.pathIds);
+    if (!hasConnectableEndpoint(board, fromId) || !hasConnectableEndpoint(board, toId)) return "invalid";
+    const existing = board.connectors ?? [];
+    // Many-in / many-out is the point: a card can have any number of incoming and outgoing lines,
+    // including both directions with the same counterpart or several lines between the same pair
+    // through different edges. Only an identical source + side + target + side combination is a duplicate.
+    const already = existing.some(
+      (c) =>
+        c.from === fromId &&
+        c.to === toId &&
+        (c.fromSide ?? "right") === fromSide &&
+        (c.toSide ?? "left") === toSide,
+    );
+    if (already) return "exists";
+    const connector: Connector = { id: uid("line"), from: fromId, to: toId, fromSide, toSide };
+    state.applyChange((current) => {
+      current.connectors = [...(current.connectors ?? []), connector];
+    });
+    return "added";
+  },
+
+  reverseConnector: (connectorId) => {
+    get().applyChange((board) => {
+      const connector = (board.connectors ?? []).find((c) => c.id === connectorId);
+      if (!connector) return;
+      const from = connector.from;
+      const fromSide = connector.fromSide ?? "right";
+      connector.from = connector.to;
+      connector.fromSide = connector.toSide ?? "left";
+      connector.to = from;
+      connector.toSide = fromSide;
+    });
+  },
+
+  updateConnector: (connectorId, patch) => {
+    get().applyChange((board) => {
+      const connector = (board.connectors ?? []).find((c) => c.id === connectorId);
+      if (!connector) return;
+      if (patch.color !== undefined) {
+        if (patch.color === null || patch.color === "default") delete connector.color;
+        else connector.color = patch.color;
+      }
+      if (patch.width !== undefined) connector.width = round(clamp(patch.width, 1, 8));
+      if (patch.lineStyle !== undefined) connector.lineStyle = patch.lineStyle;
+    });
+  },
+
+  moveConnectorEndpoint: (connectorId, end, cardId, side) => {
+    const state = get();
+    if (!state.doc) return "invalid";
+    const board = currentBoard(state.doc.root, state.pathIds);
+    const list = board.connectors ?? [];
+    const connector = list.find((c) => c.id === connectorId);
+    if (!connector) return "invalid";
+    if (!hasConnectableEndpoint(board, cardId)) return "invalid";
+    // A connector always links two different cards: dropping an end onto the opposite card cancels.
+    const fixedCardId = end === "to" ? connector.from : connector.to;
+    if (fixedCardId === cardId) return "invalid";
+
+    const nextFrom = end === "from" ? cardId : connector.from;
+    const nextTo = end === "to" ? cardId : connector.to;
+    const nextFromSide = end === "from" ? side : connector.fromSide ?? "right";
+    const nextToSide = end === "to" ? side : connector.toSide ?? "left";
+    const unchanged =
+      nextFrom === connector.from &&
+      (connector.fromSide ?? "right") === nextFromSide &&
+      nextTo === connector.to &&
+      (connector.toSide ?? "left") === nextToSide;
+    if (unchanged) return "unchanged";
+
+    const duplicate = list.some(
+      (c) =>
+        c.id !== connectorId &&
+        c.from === nextFrom &&
+        (c.fromSide ?? "right") === nextFromSide &&
+        c.to === nextTo &&
+        (c.toSide ?? "left") === nextToSide,
+    );
+    if (duplicate) return "exists";
+
+    state.applyChange((current) => {
+      const target = (current.connectors ?? []).find((c) => c.id === connectorId);
+      if (!target) return;
+      target.from = nextFrom;
+      target.to = nextTo;
+      target.fromSide = nextFromSide;
+      target.toSide = nextToSide;
+    });
+    return "updated";
+  },
+
+  deleteSelection: () => {
+    const state = get();
+    if (!state.doc) return;
+    const totalBatch = state.selectedCardIds.length + state.selectedColumnIds.length;
+    if (totalBatch > 1) {
+      const board = currentBoard(state.doc.root, state.pathIds);
+      const cardIds = new Set(state.selectedCardIds);
+      const colIds = new Set(state.selectedColumnIds);
+      const removedCardIds = new Set<string>(cardIds);
+      for (const col of board.columns) {
+        if (colIds.has(col.id)) {
+          removedCardIds.add(col.id);
+          for (const c of col.cards) removedCardIds.add(c.id);
+        }
+      }
+      state.applyChange((current) => {
+        if (cardIds.size > 0) {
+          current.freeCards = current.freeCards.filter((f) => !cardIds.has(f.card.id));
+        }
+        if (colIds.size > 0) {
+          current.columns = current.columns.filter((c) => !colIds.has(c.id));
+        }
+        if (current.connectors && current.connectors.length > 0) {
+          current.connectors = current.connectors.filter(
+            (c) => !removedCardIds.has(c.from) && !removedCardIds.has(c.to),
+          );
+        }
+      });
+      set({ selection: null, selectedCardIds: [], selectedColumnIds: [], editBase: null });
+      state.showToast(`已删除 ${totalBatch} 个项目 · Ctrl+Z 撤销`);
+      return;
+    }
+    if (!state.selection) return;
+    const selection = state.selection;
+    const board = currentBoard(state.doc.root, state.pathIds);
+    let message = "已删除";
+    let removed = false;
+
+    if (selection.kind === "card") {
+      const loc = findItemLocation(board, selection.id);
+      if (!loc) {
+        set({ selection: null });
+        return;
+      }
+      const isFolder = loc.card.type === "folder";
+      state.applyChange((current) => {
+        if (loc.column) {
+          const col = current.columns.find((c) => c.id === loc.column!.id);
+          if (col) col.cards = col.cards.filter((c) => c.id !== selection.id);
+        } else {
+          current.freeCards = current.freeCards.filter((f) => f.card.id !== selection.id);
+        }
+        // Connectors that pointed at the removed card go with it (undo restores both).
+        if (current.connectors && current.connectors.length > 0) {
+          current.connectors = current.connectors.filter(
+            (c) => c.from !== selection.id && c.to !== selection.id,
+          );
+        }
+      });
+      removed = true;
+      message = isFolder ? "已删除文件夹画板及其中内容 · Ctrl+Z 撤销" : "已删除卡片 · Ctrl+Z 撤销";
+    } else if (selection.kind === "column") {
+      const col = board.columns.find((c) => c.id === selection.id);
+      if (!col) {
+        set({ selection: null });
+        return;
+      }
+      const removedCardIds = new Set<string>([col.id, ...col.cards.map((c) => c.id)]);
+      message = col.cards.length > 0 ? `已删除分组及其中 ${col.cards.length} 张卡片 · Ctrl+Z 撤销` : "已删除分组 · Ctrl+Z 撤销";
+      state.applyChange((current) => {
+        current.columns = current.columns.filter((c) => c.id !== selection.id);
+        if (current.connectors && current.connectors.length > 0) {
+          current.connectors = current.connectors.filter(
+            (c) => !removedCardIds.has(c.from) && !removedCardIds.has(c.to),
+          );
+        }
+      });
+      removed = true;
+    } else if (selection.kind === "connector") {
+      const exists = (board.connectors ?? []).some((c) => c.id === selection.id);
+      if (!exists) {
+        set({ selection: null });
+        return;
+      }
+      state.applyChange((current) => {
+        current.connectors = (current.connectors ?? []).filter((c) => c.id !== selection.id);
+      });
+      removed = true;
+      message = "已删除连线 · Ctrl+Z 撤销";
+    }
+    set({ selection: null, selectedCardIds: [], selectedColumnIds: [], editBase: null });
+    if (removed) state.showToast(message);
+  },
+
+  duplicateCard: (cardId, _columnId) => {
+    const state = get();
+    if (!state.doc) return;
+    const board = currentBoard(state.doc.root, state.pathIds);
+    const loc = findItemLocation(board, cardId);
+    if (!loc) return;
+    const copy = cloneCardWithNewIds(loc.card);
+    if (loc.column) {
+      state.applyChange((current) => {
+        const col = current.columns.find((c) => c.id === loc.column!.id);
+        if (!col) return;
+        const idx = col.cards.findIndex((c) => c.id === cardId);
+        col.cards.splice(idx + 1, 0, copy);
+      });
+      set({ selection: { kind: "card", id: copy.id, columnId: loc.column.id } });
+    } else {
+      const original = board.freeCards[loc.freeIndex];
+      const width = copy.type === "folder" ? FOLDER_SIZE : original.width || NOTE_WIDTH;
+      const newFree = createFreeCard(copy, round(original.x + 26), round(original.y + 26), width);
+      state.applyChange((current) => {
+        const idx = current.freeCards.findIndex((f) => f.card.id === cardId);
+        current.freeCards.splice(idx + 1, 0, newFree);
+      });
+      set({ selection: { kind: "card", id: copy.id } });
+    }
+    state.showToast(copy.type === "folder" ? "已复制文件夹画板" : "已复制卡片");
+  },
+
+  chooseImageForCard: async (cardId, _columnId) => {
+    const state = get();
+    if (!state.doc) return;
+    try {
+      const picked = await bridge().assets.pickImage();
+      if (!picked) return;
+      state.updateCard(cardId, undefined, (card) => {
+        if (card.type === "image" || card.type === "link") card.asset = picked.asset;
+      });
+    } catch (error) {
+      console.error("[Mila] 选择图片失败", error);
+      state.showToast("选择图片失败");
+    }
+  },
+
+  setCamera: (camera) => {
+    const state = get();
+    if (!state.doc) return;
+    const boardId = state.pathIds[state.pathIds.length - 1] ?? state.doc.root.id;
+    const next = {
+      x: round(camera.x),
+      y: round(camera.y),
+      zoom: Math.round(clamp(camera.zoom, 0.2, 2.5) * 1000) / 1000,
+    };
+    let doc: BoardDoc;
+    if (boardId === state.doc.root.id) {
+      doc = { ...state.doc, view: next };
+    } else {
+      doc = { ...state.doc, views: { ...(state.doc.views ?? {}), [boardId]: next } };
+    }
+    changeVersion += 1;
+    set({ doc, saveStatus: "saving" });
+    scheduleSave();
+  },
+
+  undo: () => {
+    const state = get();
+    if (!state.doc || state.history.past.length === 0) return;
+    const past = [...state.history.past];
+    const previous = past.pop() as BoardNode;
+    const before = state.doc.root;
+    const chain = resolveChain(previous, state.pathIds);
+    const doc: BoardDoc = {
+      ...state.doc,
+      root: previous,
+      title: previous.title || state.doc.title,
+      updatedAt: Date.now(),
+    };
+    changeVersion += 1;
+    set({
+      doc,
+      pathIds: chain.map((b) => b.id),
+      history: { past, future: [before, ...state.history.future].slice(0, 60) },
+      selection: null,
+      selectedCardIds: [],
+      selectedColumnIds: [],
+      editBase: null,
+      focusRequest: null,
+      saveStatus: "saving",
+    });
+    scheduleSave();
+  },
+
+  redo: () => {
+    const state = get();
+    if (!state.doc || state.history.future.length === 0) return;
+    const [nextRoot, ...rest] = state.history.future;
+    const before = state.doc.root;
+    const chain = resolveChain(nextRoot, state.pathIds);
+    const doc: BoardDoc = {
+      ...state.doc,
+      root: nextRoot,
+      title: nextRoot.title || state.doc.title,
+      updatedAt: Date.now(),
+    };
+    changeVersion += 1;
+    set({
+      doc,
+      pathIds: chain.map((b) => b.id),
+      history: { past: [...state.history.past, before].slice(-60), future: rest },
+      selection: null,
+      selectedCardIds: [],
+      selectedColumnIds: [],
+      editBase: null,
+      focusRequest: null,
+      saveStatus: "saving",
+    });
+    scheduleSave();
+  },
+
+  saveNow: async () => {
+    clearSaveTimer();
+    const state = get();
+    if (!state.doc) return;
+    if (inFlightSave) {
+      needsAnotherSave = true;
+      return inFlightSave;
+    }
+    inFlightSave = flushSaveQueue().finally(() => {
+      inFlightSave = null;
+    });
+    return inFlightSave;
+  },
+
+  flushSave: async () => {
+    clearSaveTimer();
+    const state = get();
+    if (!state.doc) return;
+    if (state.saveStatus === "saving" || changeVersion !== savedVersion || inFlightSave) {
+      if (inFlightSave) needsAnotherSave = true;
+      await get().saveNow();
+    }
+  },
+
+  showToast: (message) => {
+    if (toastTimer !== null) window.clearTimeout(toastTimer);
+    const id = Date.now();
+    set({ toast: { id, message } });
+    toastTimer = window.setTimeout(() => {
+      if (get().toast?.id === id) set({ toast: null });
+    }, 2600);
+  },
+}));
+
+/** Convenient derived helpers for components that only need a value. */
+export const selectBoardSummaries = (state: Pick<StoreState, "index">) => {
+  if (!state.index) return [];
+  return state.index.boardOrder
+    .map((id) => state.index!.summaries[id])
+    .filter(Boolean)
+    .sort((a, b) => b.updatedAt - a.updatedAt);
+};
+
+export { formatRelativeTime, normalizeUrl };

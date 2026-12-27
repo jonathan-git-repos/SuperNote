@@ -1,0 +1,1137 @@
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+  type ReactNode,
+} from "react";
+import {
+  ArrowLeft,
+  Bold,
+  Check,
+  Code2,
+  Copy,
+  Eye,
+  FileCode2,
+  Heading1,
+  Heading2,
+  Heading3,
+  Image as ImageIcon,
+  ImagePlus,
+  Italic,
+  Link2,
+  List,
+  ListChecks,
+  ListOrdered,
+  ListTree,
+  Minus,
+  MoveHorizontal,
+  Pilcrow,
+  Plus,
+  Quote,
+  Sigma,
+  Strikethrough,
+  Table2,
+} from "lucide-react";
+import { Crepe, CrepeFeature } from "@milkdown/crepe";
+import { commandsCtx, editorViewCtx } from "@milkdown/kit/core";
+import type { Ctx } from "@milkdown/kit/ctx";
+import {
+  addBlockTypeCommand,
+  codeBlockSchema,
+  headingSchema,
+  hrSchema,
+  paragraphSchema,
+  setBlockTypeCommand,
+  toggleBlockquoteCommand,
+  toggleBulletListCommand,
+  toggleEmphasisCommand,
+  toggleInlineCodeCommand,
+  toggleOrderedListCommand,
+  toggleStrongCommand,
+} from "@milkdown/kit/preset/commonmark";
+import { createTable, toggleStrikethroughCommand, toggleTaskListCommand } from "@milkdown/kit/preset/gfm";
+import { imageBlockSchema } from "@milkdown/kit/component/image-block";
+import { toggleLinkCommand } from "@milkdown/kit/component/link-tooltip";
+import { TextSelection } from "@milkdown/kit/prose/state";
+import type { AssetPickResult, DocCard } from "../types";
+import { clamp, findCardInBoard } from "../lib/model";
+import {
+  assetMarkdown,
+  assetNameFromSrc,
+  docAssetPlaceholder,
+  extractDocHeadings,
+} from "../lib/markdown";
+import { selectCurrentBoard, useWorkspace } from "../store/useWorkspace";
+import { ContextMenu } from "./Overlays";
+
+/** Resolved data URLs for workspace images shown inside the note editor, shared across openings. */
+const docAssetCache = new Map<string, string | null>();
+const IMAGE_EXT_RE = /\.(png|jpe?g|gif|webp|svg|bmp|avif)$/i;
+const DOC_PREFS_KEY = "mila:docPrefs:v1";
+
+interface DocPrefs {
+  wide: boolean;
+  fontSize: number;
+  outlineOpen: boolean;
+}
+
+function loadDocPrefs(): DocPrefs {
+  try {
+    const raw = window.localStorage.getItem(DOC_PREFS_KEY);
+    if (!raw) return { wide: false, fontSize: 16, outlineOpen: false };
+    const parsed = JSON.parse(raw) as Partial<DocPrefs>;
+    return {
+      wide: Boolean(parsed.wide),
+      fontSize: clamp(Number(parsed.fontSize) || 16, 14, 20),
+      outlineOpen: Boolean(parsed.outlineOpen),
+    };
+  } catch {
+    return { wide: false, fontSize: 16, outlineOpen: false };
+  }
+}
+
+function saveDocPrefs(prefs: DocPrefs): void {
+  try {
+    window.localStorage.setItem(DOC_PREFS_KEY, JSON.stringify(prefs));
+  } catch {
+    /* ignore storage quota errors */
+  }
+}
+
+function isImageFile(file: File): boolean {
+  return file.type.startsWith("image/") || IMAGE_EXT_RE.test(file.name);
+}
+
+/** Compare two markdown strings ignoring insignificant trailing whitespace / CRLF differences. */
+function sameDoc(a: string, b: string): boolean {
+  return a.replace(/\r\n/g, "\n").trimEnd() === b.replace(/\r\n/g, "\n").trimEnd();
+}
+
+/** Resolve `asset:img_xxx.png` (or a bare `img_xxx.png`) to a data URL; external URLs pass through. */
+function resolvePreviewUrl(rawUrl: string): string | Promise<string> {
+  const name = assetNameFromSrc(rawUrl);
+  if (!name) return rawUrl;
+  if (docAssetCache.has(name)) {
+    const cached = docAssetCache.get(name);
+    return typeof cached === "string" ? cached : docAssetPlaceholder(`图片找不到：${name}`);
+  }
+  return (async () => {
+    let url: string | null = null;
+    try {
+      url = (await window.mila?.assets.read(name)) ?? null;
+    } catch {
+      url = null;
+    }
+    docAssetCache.set(name, url);
+    return url ?? docAssetPlaceholder(`图片找不到：${name}`);
+  })();
+}
+
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ""));
+    reader.onerror = () => reject(reader.error ?? new Error("read failed"));
+    reader.readAsDataURL(file);
+  });
+}
+
+/**
+ * Import an image File chosen/pasted/dropped inside the note editor into the workspace `assets/`
+ * folder and return the Markdown image URL (`asset:img_xxx.png`) stored in the document.
+ */
+async function uploadNoteImage(file: File): Promise<string> {
+  const api = window.mila;
+  if (!api) throw new Error("Mila bridge unavailable");
+  let result: AssetPickResult | null = null;
+  let filePath = "";
+  try {
+    filePath = api.files.getPath(file) || "";
+  } catch {
+    filePath = "";
+  }
+  if (filePath) result = await api.assets.importImage(filePath);
+  if (!result) {
+    const dataUrl = await readFileAsDataUrl(file);
+    result = await api.assets.importImageData(dataUrl, file.name || "image.png");
+  }
+  if (!result) {
+    useWorkspace.getState().showToast("图片插入失败：仅支持 png / jpg / gif / webp / svg / bmp / avif，单张不超过 80MB");
+    throw new Error("unsupported image");
+  }
+  docAssetCache.set(result.asset, result.dataUrl ?? null);
+  return `asset:${result.asset}`;
+}
+
+/** Chinese interface strings for the editor (Milkdown Crepe). */
+const DOC_LOCALE = {
+  "common.confirm": "确定",
+  "placeholder.text": "开始写点什么… 输入 / 快速插入标题、列表、代码块、表格、公式，或直接拖入/粘贴图片",
+  "format.bold": "加粗",
+  "format.italic": "斜体",
+  "format.strikethrough": "删除线",
+  "format.inlineCode": "行内代码",
+  "format.inlineMath": "行内公式",
+  "format.link": "链接",
+  "format.footnote": "脚注",
+  "block.paragraph": "正文",
+  "block.heading1": "标题 1",
+  "block.heading2": "标题 2",
+  "block.heading3": "标题 3",
+  "block.heading4": "标题 4",
+  "block.heading5": "标题 5",
+  "block.heading6": "标题 6",
+  "block.quote": "引用",
+  "block.divider": "分割线",
+  "block.bulletList": "无序列表",
+  "block.orderedList": "有序列表",
+  "block.taskList": "任务清单",
+  "block.image": "图片",
+  "block.table": "表格",
+  "block.codeBlock": "代码块",
+  "block.mathBlock": "数学公式",
+  "block.frontmatter": "属性",
+  "slashMenu.textGroup": "文本",
+  "slashMenu.listGroup": "列表",
+  "slashMenu.advancedGroup": "插入",
+  "slashMenu.componentGroup": "组件",
+  "slashMenu.text": "正文",
+  "slashMenu.bulletList": "无序列表",
+  "slashMenu.orderedList": "有序列表",
+  "slashMenu.taskList": "任务清单",
+  "slashMenu.codeBlock": "代码块",
+  "slashMenu.math": "数学公式",
+  "blockHandle.add": "添加内容",
+  "link.placeholder": "粘贴链接…",
+  "link.copy": "复制链接",
+  "link.edit": "编辑链接",
+  "link.remove": "移除链接",
+  "image.upload": "选择图片",
+  "image.uploadFile": "选择图片",
+  "image.pasteLink": "或粘贴图片链接",
+  "image.caption": "写图片说明…",
+  "code.searchLanguage": "搜索语言",
+  "code.noResult": "没有匹配的语言",
+  "code.noLanguage": "纯文本",
+  "code.copy": "复制",
+  "code.edit": "编辑",
+  "code.hide": "收起",
+  "code.preview": "预览",
+  "code.previewLoading": "加载中…",
+  "table.addRow": "添加行",
+  "table.addColumn": "添加列",
+  "table.deleteRow": "删除行",
+  "table.deleteColumn": "删除列",
+  "table.alignLeft": "左对齐",
+  "table.alignCenter": "居中",
+  "table.alignRight": "右对齐",
+};
+
+type BlockAction =
+  | "paragraph"
+  | "h1"
+  | "h2"
+  | "h3"
+  | "quote"
+  | "ul"
+  | "ol"
+  | "task"
+  | "code"
+  | "hr"
+  | "table"
+  | "image"
+  | "math"
+  | "bold"
+  | "italic"
+  | "strike"
+  | "inlineCode"
+  | "link";
+
+interface MenuEntry {
+  action: BlockAction;
+  label: string;
+  icon: ReactNode;
+}
+
+export function DocPage({ card, columnId }: { card: DocCard; columnId?: string }) {
+  void columnId;
+  const st = useWorkspace.getState;
+  const saveStatus = useWorkspace((s) => s.saveStatus);
+  const pageRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const toolbarDockRef = useRef<HTMLDivElement>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const sourceRef = useRef<HTMLTextAreaElement>(null);
+  const crepeRef = useRef<Crepe | null>(null);
+  const disposedRef = useRef(false);
+
+  const [ready, setReady] = useState(false);
+  const [dragOver, setDragOver] = useState(false);
+  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number } | null>(null);
+  const [mode, setMode] = useState<"wysiwyg" | "source">("wysiwyg");
+  const [prefs, setPrefs] = useState<DocPrefs>(() => loadDocPrefs());
+  const [scrollProgress, setScrollProgress] = useState(0);
+  const [showCompactTitle, setShowCompactTitle] = useState(false);
+  const [activeHeadingIdx, setActiveHeadingIdx] = useState<number>(0);
+  const [copied, setCopied] = useState(false);
+
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
+
+  const updatePrefs = useCallback((patch: Partial<DocPrefs>) => {
+    setPrefs((prev) => {
+      const next = { ...prev, ...patch };
+      saveDocPrefs(next);
+      return next;
+    });
+  }, []);
+
+  const headings = useMemo(() => extractDocHeadings(card.markdown), [card.markdown]);
+
+  // Create the WYSIWYG editor once per opened note.
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root) return;
+    disposedRef.current = false;
+    const store = useWorkspace.getState();
+    store.beginEdit();
+    const board = selectCurrentBoard(store);
+    const latest = board ? findCardInBoard(board, card.id) : null;
+    const initialMarkdown = latest && latest.type === "doc" ? latest.markdown : card.markdown;
+
+    const crepe = new Crepe({
+      root,
+      defaultValue: initialMarkdown,
+      locale: DOC_LOCALE,
+      features: {
+        [CrepeFeature.TopBar]: true,
+        [CrepeFeature.Frontmatter]: false,
+        [CrepeFeature.AI]: false,
+        [CrepeFeature.Mdx]: false,
+      },
+      featureConfigs: {
+        [CrepeFeature.TopBar]: {
+          headingOptions: [
+            { label: "正文", level: null },
+            { label: "标题 1", level: 1 },
+            { label: "标题 2", level: 2 },
+            { label: "标题 3", level: 3 },
+          ],
+        },
+        [CrepeFeature.ImageBlock]: {
+          onUpload: uploadNoteImage,
+          proxyDomURL: resolvePreviewUrl,
+          blockUploadButton: "选择图片",
+          blockUploadPlaceholderText: "粘贴图片链接，或点左侧按钮选择电脑里的图片",
+          blockCaptionPlaceholderText: "写图片说明…",
+          blockConfirmButton: "确定",
+          inlineUploadButton: "选择图片",
+          inlineUploadPlaceholderText: "粘贴图片链接…",
+          inlineConfirmButton: "确定",
+          maxWidth: 860,
+        },
+        [CrepeFeature.Latex]: {
+          inlineEditConfirmLabel: "完成",
+          katexOptions: { throwOnError: false, strict: "ignore" },
+        },
+      },
+    });
+    crepeRef.current = crepe;
+
+    crepe.on((listener) => {
+      listener.markdownUpdated((_ctx, markdown) => {
+        if (disposedRef.current || modeRef.current === "source") return;
+        const state = useWorkspace.getState();
+        const currentBoard = selectCurrentBoard(state);
+        const currentCard = currentBoard ? findCardInBoard(currentBoard, card.id) : null;
+        const current = currentCard && currentCard.type === "doc" ? currentCard.markdown : "";
+        if (sameDoc(markdown, current)) return;
+        state.updateDoc(card.id, { markdown });
+      });
+    });
+
+    let created = false;
+    let dockedBar: HTMLElement | null = null;
+    let dockedOrigParent: HTMLElement | null = null;
+    let dockedOrigNext: ChildNode | null = null;
+    void crepe
+      .create()
+      .then(() => {
+        created = true;
+        if (disposedRef.current) {
+          void Promise.resolve(crepe.destroy()).catch(() => undefined);
+          return;
+        }
+        const bar = root.querySelector<HTMLElement>(".milkdown-top-bar");
+        const dock = toolbarDockRef.current;
+        if (bar && dock) {
+          dockedBar = bar;
+          dockedOrigParent = bar.parentElement;
+          dockedOrigNext = bar.nextSibling;
+          dock.appendChild(bar);
+        }
+        setReady(true);
+      })
+      .catch((error) => {
+        console.error("[Mila] 打开笔记编辑器失败", error);
+        useWorkspace.getState().showToast("打开笔记编辑器失败，请重试");
+      });
+
+    return () => {
+      disposedRef.current = true;
+      setReady(false);
+      if (dockedBar && dockedOrigParent && dockedBar.parentElement === toolbarDockRef.current) {
+        try {
+          dockedOrigParent.insertBefore(dockedBar, dockedOrigNext);
+        } catch {
+          /* ignore */
+        }
+      }
+      if (created && modeRef.current === "wysiwyg") {
+        try {
+          const markdown = crepe.getMarkdown();
+          const state = useWorkspace.getState();
+          const currentBoard = selectCurrentBoard(state);
+          const currentCard = currentBoard ? findCardInBoard(currentBoard, card.id) : null;
+          const current = currentCard && currentCard.type === "doc" ? currentCard.markdown : "";
+          if (!sameDoc(markdown, current)) state.updateDoc(card.id, { markdown });
+        } catch {
+          /* editor already tearing down */
+        }
+      }
+      if (created) {
+        try {
+          void Promise.resolve(crepe.destroy()).catch(() => undefined);
+        } catch {
+          /* ignore */
+        }
+      }
+      if (crepeRef.current === crepe) crepeRef.current = null;
+      useWorkspace.getState().endEdit();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [card.id]);
+
+  // External changes (Undo/Redo or returning from Source mode) are pushed back into Crepe.
+  useEffect(() => {
+    if (!ready || mode !== "wysiwyg") return;
+    const crepe = crepeRef.current;
+    if (!crepe) return;
+    let current = "";
+    try {
+      current = crepe.getMarkdown();
+    } catch {
+      return;
+    }
+    if (sameDoc(card.markdown, current)) return;
+    try {
+      crepe.setMarkdown(card.markdown);
+    } catch {
+      /* ignore */
+    }
+  }, [card.markdown, ready, mode]);
+
+  // Switch seamlessly between WYSIWYG and Markdown source mode.
+  const toggleMode = useCallback(() => {
+    if (modeRef.current === "wysiwyg") {
+      const crepe = crepeRef.current;
+      if (crepe) {
+        try {
+          const latest = crepe.getMarkdown();
+          if (!sameDoc(latest, card.markdown)) st().updateDoc(card.id, { markdown: latest });
+        } catch {
+          /* ignore */
+        }
+      }
+      setMode("source");
+      window.requestAnimationFrame(() => sourceRef.current?.focus());
+    } else {
+      setMode("wysiwyg");
+    }
+  }, [card.id, card.markdown]);
+
+  // Auto-resize the Markdown source textarea so it scrolls smoothly with the page.
+  useEffect(() => {
+    if (mode !== "source") return;
+    const el = sourceRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.max(460, el.scrollHeight + 48)}px`;
+  }, [mode, card.markdown, prefs.fontSize, prefs.wide]);
+
+  // Track scroll progress, compact title visibility, and active outline heading (ScrollSpy).
+  const handleScroll = useCallback(() => {
+    const scroller = scrollRef.current;
+    if (!scroller) return;
+    const maxScroll = scroller.scrollHeight - scroller.clientHeight;
+    const ratio = maxScroll > 20 ? clamp(scroller.scrollTop / maxScroll, 0, 1) : 0;
+    setScrollProgress(ratio);
+    setShowCompactTitle(scroller.scrollTop > 88);
+
+    if (modeRef.current === "wysiwyg" && rootRef.current) {
+      const nodes = rootRef.current.querySelectorAll<HTMLElement>(".ProseMirror h1, .ProseMirror h2, .ProseMirror h3, .ProseMirror h4");
+      if (nodes.length > 0) {
+        const containerTop = scroller.getBoundingClientRect().top;
+        let currentIdx = 0;
+        for (let i = 0; i < nodes.length; i += 1) {
+          if (nodes[i].getBoundingClientRect().top - containerTop <= 130) currentIdx = i;
+          else break;
+        }
+        setActiveHeadingIdx(currentIdx);
+      }
+    }
+  }, []);
+
+  // Editor keyboard shortcuts: Ctrl+S save, Ctrl+\ outline, Ctrl+/ source mode.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent): void => {
+      const mod = event.ctrlKey || event.metaKey;
+      if (!mod) return;
+      const key = event.key.toLowerCase();
+      if (key === "s") {
+        event.preventDefault();
+        event.stopPropagation();
+        if (modeRef.current === "wysiwyg" && crepeRef.current) {
+          try {
+            const latest = crepeRef.current.getMarkdown();
+            if (!sameDoc(latest, card.markdown)) st().updateDoc(card.id, { markdown: latest });
+          } catch {
+            /* ignore */
+          }
+        }
+        void st().flushSave().then(() => st().showToast("笔记已保存"));
+      } else if (key === "\\") {
+        event.preventDefault();
+        updatePrefs({ outlineOpen: !prefs.outlineOpen });
+      } else if (key === "/") {
+        event.preventDefault();
+        toggleMode();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [card.id, card.markdown, prefs.outlineOpen, toggleMode, updatePrefs]);
+
+  const runEditorAction = (action: (ctx: Ctx) => void): void => {
+    const crepe = crepeRef.current;
+    if (!crepe) return;
+    try {
+      crepe.editor.action((ctx) => {
+        action(ctx);
+        try {
+          ctx.get(editorViewCtx).focus();
+        } catch {
+          /* focus is best-effort */
+        }
+      });
+    } catch (error) {
+      console.error("[Mila] 笔记格式命令失败", error);
+    }
+  };
+
+  const focusEditorAt = (position: "start" | "end"): void => {
+    if (modeRef.current === "source") {
+      const el = sourceRef.current;
+      if (!el) return;
+      el.focus();
+      const idx = position === "end" ? el.value.length : 0;
+      el.setSelectionRange(idx, idx);
+      return;
+    }
+    runEditorAction((ctx) => {
+      const view = ctx.get(editorViewCtx);
+      const pos = position === "end" ? view.state.doc.content.size : 0;
+      const sel = TextSelection.near(view.state.doc.resolve(pos), position === "end" ? -1 : 1);
+      view.dispatch(view.state.tr.setSelection(sel).scrollIntoView());
+      view.focus();
+    });
+  };
+
+  const applyAction = (action: BlockAction): void => {
+    runEditorAction((ctx) => {
+      const commands = ctx.get(commandsCtx);
+      switch (action) {
+        case "paragraph":
+          commands.call(setBlockTypeCommand.key, { nodeType: paragraphSchema.type(ctx) });
+          break;
+        case "h1":
+        case "h2":
+        case "h3": {
+          const level = action === "h1" ? 1 : action === "h2" ? 2 : 3;
+          commands.call(setBlockTypeCommand.key, { nodeType: headingSchema.type(ctx), attrs: { level } });
+          break;
+        }
+        case "quote":
+          commands.call(toggleBlockquoteCommand.key);
+          break;
+        case "ul":
+          commands.call(toggleBulletListCommand.key);
+          break;
+        case "ol":
+          commands.call(toggleOrderedListCommand.key);
+          break;
+        case "task":
+          commands.call(toggleTaskListCommand.key);
+          break;
+        case "code":
+          commands.call(setBlockTypeCommand.key, { nodeType: codeBlockSchema.type(ctx) });
+          break;
+        case "hr":
+          commands.call(addBlockTypeCommand.key, { nodeType: hrSchema.type(ctx) });
+          break;
+        case "table":
+          commands.call(addBlockTypeCommand.key, { nodeType: createTable(ctx, 3, 3) });
+          break;
+        case "image":
+          commands.call(addBlockTypeCommand.key, { nodeType: imageBlockSchema.type(ctx) });
+          break;
+        case "math":
+          commands.call(addBlockTypeCommand.key, { nodeType: codeBlockSchema.type(ctx), attrs: { language: "LaTeX" } });
+          break;
+        case "bold":
+          commands.call(toggleStrongCommand.key);
+          break;
+        case "italic":
+          commands.call(toggleEmphasisCommand.key);
+          break;
+        case "strike":
+          commands.call(toggleStrikethroughCommand.key);
+          break;
+        case "inlineCode":
+          commands.call(toggleInlineCodeCommand.key);
+          break;
+        case "link":
+          commands.call(toggleLinkCommand.key);
+          break;
+      }
+    });
+  };
+
+  const insertImageAssetIntoEditor = useCallback(
+    (asset: string, alt: string, at: { x: number; y: number } | null, useDropCoords: boolean): void => {
+      if (modeRef.current === "source") {
+        const el = sourceRef.current;
+        const snippet = `\n${assetMarkdown(asset, alt)}\n`;
+        const current = card.markdown;
+        if (el) {
+          const start = el.selectionStart ?? current.length;
+          const end = el.selectionEnd ?? current.length;
+          const next = current.slice(0, start) + snippet + current.slice(end);
+          st().updateDoc(card.id, { markdown: next });
+          window.requestAnimationFrame(() => {
+            el.focus();
+            const caret = start + snippet.length;
+            el.setSelectionRange(caret, caret);
+          });
+        } else {
+          st().updateDoc(card.id, { markdown: `${current}${snippet}` });
+        }
+        return;
+      }
+      const crepe = crepeRef.current;
+      if (!crepe) return;
+      const src = `asset:${asset}`;
+      crepe.editor.action((ctx) => {
+        const view = ctx.get(editorViewCtx);
+        const imageType = view.state.schema.nodes["image-block"];
+        if (!imageType) return;
+        const node = imageType.create({ src, alt: alt || null, caption: "", ratio: 1 });
+        const state = view.state;
+        let pos = state.selection.from;
+        if (at && useDropCoords) {
+          const hit = view.posAtCoords({ left: at.x, top: at.y });
+          if (hit) pos = hit.pos;
+        }
+        const safePos = Math.max(0, Math.min(state.doc.content.size, pos));
+        const selection = TextSelection.near(state.doc.resolve(safePos));
+        let tr = state.tr.setSelection(selection).replaceSelectionWith(node);
+        const anchor = Math.max(0, Math.min(tr.doc.content.size, tr.selection.to));
+        const afterNode = anchor < tr.doc.content.size ? tr.doc.resolve(anchor).nodeAfter : null;
+        if (!afterNode || !afterNode.isTextblock) {
+          tr = tr.insert(anchor, state.schema.nodes.paragraph.create());
+        }
+        const caretPos = Math.min(anchor + 1, tr.doc.content.size);
+        tr = tr.setSelection(TextSelection.create(tr.doc, caretPos));
+        view.dispatch(tr.scrollIntoView());
+        view.focus();
+      });
+    },
+    [card.id, card.markdown],
+  );
+
+  const pickAndInsertImage = async (): Promise<void> => {
+    try {
+      const picked = await window.mila?.assets.pickImage();
+      if (!picked) return;
+      docAssetCache.set(picked.asset, picked.dataUrl ?? null);
+      insertImageAssetIntoEditor(picked.asset, picked.name, null, false);
+    } catch (error) {
+      console.error("[Mila] 选择图片失败", error);
+      st().showToast("插入图片失败，请重试");
+    }
+  };
+
+  const insertImageFiles = useCallback(
+    async (files: File[], at: { x: number; y: number } | null): Promise<void> => {
+      let added = 0;
+      for (const file of files) {
+        try {
+          const src = await uploadNoteImage(file);
+          const asset = assetNameFromSrc(src);
+          if (asset) insertImageAssetIntoEditor(asset, file.name || "", at, added === 0);
+          added += 1;
+        } catch (error) {
+          if (!(error instanceof Error) || error.message !== "unsupported image") {
+            console.error("[Mila] 插入图片失败", error);
+            useWorkspace.getState().showToast("插入图片失败，请重试");
+          }
+        }
+      }
+    },
+    [insertImageAssetIntoEditor],
+  );
+
+  // OS image drag & drop and screenshot / image-file paste over the note page.
+  useEffect(() => {
+    const page = pageRef.current;
+    if (!page) return;
+    let depth = 0;
+    const hasFiles = (event: DragEvent): boolean =>
+      Boolean(event.dataTransfer && Array.from(event.dataTransfer.types || []).includes("Files"));
+    const onDragEnter = (event: DragEvent): void => {
+      if (!hasFiles(event)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      depth += 1;
+      setDragOver(true);
+    };
+    const onDragOver = (event: DragEvent): void => {
+      if (!hasFiles(event)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
+    };
+    const onDragLeave = (event: DragEvent): void => {
+      if (!hasFiles(event)) return;
+      depth = Math.max(0, depth - 1);
+      if (depth === 0) setDragOver(false);
+    };
+    const onDrop = (event: DragEvent): void => {
+      if (!hasFiles(event)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      depth = 0;
+      setDragOver(false);
+      const files = Array.from(event.dataTransfer?.files || []).filter(isImageFile);
+      if (files.length === 0) {
+        useWorkspace.getState().showToast("只能把图片文件（png / jpg / gif / webp / svg / bmp / avif）拖进笔记");
+        return;
+      }
+      void insertImageFiles(files, { x: event.clientX, y: event.clientY });
+    };
+    const onPaste = (event: ClipboardEvent): void => {
+      const data = event.clipboardData;
+      if (!data) return;
+      const files = Array.from(data.files || []).filter(isImageFile);
+      if (files.length === 0) return;
+      if (data.getData("text/html") || data.getData("text/plain").trim()) return;
+      event.preventDefault();
+      event.stopPropagation();
+      void insertImageFiles(files, null);
+    };
+    page.addEventListener("dragenter", onDragEnter, true);
+    page.addEventListener("dragover", onDragOver, true);
+    page.addEventListener("dragleave", onDragLeave, true);
+    page.addEventListener("drop", onDrop, true);
+    page.addEventListener("paste", onPaste, true);
+    return () => {
+      page.removeEventListener("dragenter", onDragEnter, true);
+      page.removeEventListener("dragover", onDragOver, true);
+      page.removeEventListener("dragleave", onDragLeave, true);
+      page.removeEventListener("drop", onDrop, true);
+      page.removeEventListener("paste", onPaste, true);
+    };
+  }, [insertImageFiles]);
+
+  const jumpToHeading = (index: number, text: string): void => {
+    setActiveHeadingIdx(index);
+    if (modeRef.current === "source") {
+      const el = sourceRef.current;
+      if (!el) return;
+      const needle = text.trim();
+      const at = el.value.indexOf(needle);
+      if (at >= 0) {
+        el.focus();
+        el.setSelectionRange(at, at + needle.length);
+      }
+      return;
+    }
+    const nodes = rootRef.current?.querySelectorAll<HTMLElement>(
+      ".ProseMirror h1, .ProseMirror h2, .ProseMirror h3, .ProseMirror h4",
+    );
+    const target = nodes?.[index];
+    if (!target) return;
+    target.scrollIntoView({ behavior: "smooth", block: "start" });
+    target.classList.remove("is-heading-flash");
+    void target.offsetWidth;
+    target.classList.add("is-heading-flash");
+  };
+
+  const copyMarkdown = async (): Promise<void> => {
+    const mdText =
+      modeRef.current === "wysiwyg" && crepeRef.current
+        ? (() => {
+            try {
+              return crepeRef.current.getMarkdown();
+            } catch {
+              return card.markdown;
+            }
+          })()
+        : card.markdown;
+    const full = card.title.trim() ? `# ${card.title.trim()}\n\n${mdText}` : mdText;
+    try {
+      await navigator.clipboard.writeText(full);
+      setCopied(true);
+      st().showToast("已复制 Markdown 全文");
+      window.setTimeout(() => setCopied(false), 1600);
+    } catch {
+      st().showToast("复制失败，请手动全选复制");
+    }
+  };
+
+  const onSourceKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>): void => {
+    if (event.key !== "Tab") return;
+    event.preventDefault();
+    const el = event.currentTarget;
+    const start = el.selectionStart;
+    const end = el.selectionEnd;
+    const val = el.value;
+    const next = `${val.slice(0, start)}  ${val.slice(end)}`;
+    st().updateDoc(card.id, { markdown: next });
+    window.requestAnimationFrame(() => {
+      el.setSelectionRange(start + 2, start + 2);
+    });
+  };
+
+  const openContextMenu = (event: ReactMouseEvent<HTMLDivElement>): void => {
+    if (modeRef.current === "source") return;
+    const target = event.target as HTMLElement | null;
+    if (target?.closest(".milkdown-top-bar, .doc-cover")) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const x = event.clientX;
+    const y = event.clientY;
+    runEditorAction((ctx) => {
+      const view = ctx.get(editorViewCtx);
+      const hit = view.posAtCoords({ left: x, top: y });
+      if (!hit) return;
+      const $pos = view.state.doc.resolve(hit.pos);
+      const selection = TextSelection.near($pos);
+      view.dispatch(view.state.tr.setSelection(selection));
+    });
+    setCtxMenu({ x, y });
+  };
+
+  const blockEntries: MenuEntry[] = [
+    { action: "paragraph", label: "正文", icon: <Pilcrow size={15} /> },
+    { action: "h1", label: "标题 1", icon: <Heading1 size={15} /> },
+    { action: "h2", label: "标题 2", icon: <Heading2 size={15} /> },
+    { action: "h3", label: "标题 3", icon: <Heading3 size={15} /> },
+    { action: "ul", label: "无序列表", icon: <List size={15} /> },
+    { action: "ol", label: "有序列表", icon: <ListOrdered size={15} /> },
+    { action: "task", label: "任务清单", icon: <ListChecks size={15} /> },
+    { action: "quote", label: "引用", icon: <Quote size={15} /> },
+    { action: "code", label: "代码块", icon: <Code2 size={15} /> },
+    { action: "hr", label: "分割线", icon: <Minus size={15} /> },
+  ];
+  const insertEntries: MenuEntry[] = [
+    { action: "math", label: "数学公式", icon: <Sigma size={15} /> },
+    { action: "table", label: "表格", icon: <Table2 size={15} /> },
+    { action: "image", label: "图片", icon: <ImageIcon size={15} /> },
+  ];
+  const inlineEntries: MenuEntry[] = [
+    { action: "bold", label: "加粗", icon: <Bold size={15} /> },
+    { action: "italic", label: "斜体", icon: <Italic size={15} /> },
+    { action: "strike", label: "删除线", icon: <Strikethrough size={15} /> },
+    { action: "inlineCode", label: "行内代码", icon: <Code2 size={15} /> },
+    { action: "link", label: "链接", icon: <Link2 size={15} /> },
+  ];
+
+  const renderMenuEntries = (entries: MenuEntry[], grid = false) => (
+    <div className={grid ? "doc-ctx-grid" : "doc-ctx-list"}>
+      {entries.map((entry) => (
+        <button
+          key={entry.action}
+          type="button"
+          className="menu-item doc-ctx-item"
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => {
+            applyAction(entry.action);
+            setCtxMenu(null);
+          }}
+        >
+          <span className="menu-item-icon">{entry.icon}</span>
+          <span>{entry.label}</span>
+        </button>
+      ))}
+    </div>
+  );
+
+  const editorStyle = {
+    ["--doc-font-size" as string]: `${prefs.fontSize}px`,
+  } as CSSProperties;
+
+  return (
+    <div
+      ref={pageRef}
+      className={`doc-page${dragOver ? " is-dragover" : ""}${prefs.wide ? " is-wide" : ""}${prefs.outlineOpen ? " has-outline" : ""}`}
+      role="region"
+      aria-label={`笔记：${card.title || "未命名笔记"}`}
+      style={editorStyle}
+    >
+      <header className="doc-header">
+        <div className="doc-header-left">
+          <button type="button" className="doc-back-btn" title="保存并返回画板" onClick={() => st().closeDoc()}>
+            <ArrowLeft size={15} />
+            <span>返回画板</span>
+          </button>
+          <span className={`doc-compact-title${showCompactTitle ? " is-visible" : ""}`}>
+            {card.title || "未命名笔记"}
+          </span>
+        </div>
+
+        <div className="doc-header-right">
+          <span className={`doc-status-pill is-${saveStatus}`} title="自动保存到本地 · Ctrl+S 立即保存">
+            <span className="doc-status-dot" aria-hidden="true" />
+            <span>{saveStatus === "saved" ? "已保存" : saveStatus === "saving" ? "保存中" : "保存失败"}</span>
+          </span>
+
+          <span className="doc-header-sep" />
+
+          <button
+            type="button"
+            className={`doc-ctrl-btn${prefs.outlineOpen ? " is-active" : ""}`}
+            title="目录大纲（Ctrl+\）"
+            aria-pressed={prefs.outlineOpen}
+            onClick={() => updatePrefs({ outlineOpen: !prefs.outlineOpen })}
+          >
+            <ListTree size={15} />
+            <span>目录</span>
+            {headings.length > 0 && <small className="doc-ctrl-badge">{headings.length}</small>}
+          </button>
+
+          <button
+            type="button"
+            className="doc-ctrl-btn"
+            title="插入本地图片（也可直接拖入或粘贴截图）"
+            onClick={() => void pickAndInsertImage()}
+          >
+            <ImagePlus size={15} />
+            <span>插图</span>
+          </button>
+
+          <button
+            type="button"
+            className={`doc-ctrl-btn${mode === "source" ? " is-active" : ""}`}
+            title={mode === "source" ? "切换回所见即所得（Ctrl+/）" : "切换到 Markdown 源码直编（Ctrl+/）"}
+            aria-pressed={mode === "source"}
+            onClick={toggleMode}
+          >
+            {mode === "source" ? <Eye size={15} /> : <FileCode2 size={15} />}
+            <span>{mode === "source" ? "阅读编排" : "源码"}</span>
+          </button>
+
+          <span className="doc-header-sep" />
+
+          <button
+            type="button"
+            className={`doc-ctrl-btn icon-only${prefs.wide ? " is-active" : ""}`}
+            title={prefs.wide ? "切换到舒适阅读宽度" : "切换到宽幅页面"}
+            aria-label={prefs.wide ? "舒适宽度" : "宽幅页面"}
+            aria-pressed={prefs.wide}
+            onClick={() => updatePrefs({ wide: !prefs.wide })}
+          >
+            <MoveHorizontal size={15} />
+          </button>
+
+          <div className="doc-fontsize-group" role="group" aria-label="正文字号">
+            <button
+              type="button"
+              className="doc-fs-btn"
+              disabled={prefs.fontSize <= 14}
+              title="缩小字号"
+              aria-label="缩小字号"
+              onClick={() => updatePrefs({ fontSize: clamp(prefs.fontSize - 1, 14, 20) })}
+            >
+              <Minus size={12} />
+            </button>
+            <span className="doc-fs-val" title="正文字号">{prefs.fontSize}</span>
+            <button
+              type="button"
+              className="doc-fs-btn"
+              disabled={prefs.fontSize >= 20}
+              title="放大字号"
+              aria-label="放大字号"
+              onClick={() => updatePrefs({ fontSize: clamp(prefs.fontSize + 1, 14, 20) })}
+            >
+              <Plus size={12} />
+            </button>
+          </div>
+
+          <button
+            type="button"
+            className="doc-ctrl-btn icon-only"
+            title="复制整篇笔记的 Markdown"
+            aria-label="复制 Markdown"
+            onClick={() => void copyMarkdown()}
+          >
+            {copied ? <Check size={15} /> : <Copy size={14} />}
+          </button>
+        </div>
+
+        <div className="doc-read-progress" aria-hidden="true">
+          <div className="doc-read-progress-fill" style={{ width: `${Math.round(scrollProgress * 100)}%` }} />
+        </div>
+      </header>
+
+      <div
+        ref={toolbarDockRef}
+        className="doc-toolbar-dock milkdown"
+        style={{ display: mode === "source" ? "none" : undefined }}
+      />
+
+      <div className="doc-workspace">
+        {prefs.outlineOpen && (
+          <aside className="doc-outline" aria-label="文档目录">
+            <div className="doc-outline-head">
+              <span>目录大纲</span>
+              {headings.length > 0 && <small>{headings.length}</small>}
+            </div>
+            {headings.length === 0 ? (
+              <div className="doc-outline-empty">
+                输入 <code># 标题</code> 或在工具栏选择标题层级，目录会自动生成。
+              </div>
+            ) : (
+              <nav className="doc-outline-list">
+                {headings.map((h) => (
+                  <button
+                    key={`${h.index}-${h.text}`}
+                    type="button"
+                    className={`doc-outline-item is-lv${h.level}${activeHeadingIdx === h.index ? " is-active" : ""}`}
+                    title={h.text}
+                    onClick={() => jumpToHeading(h.index, h.text)}
+                  >
+                    <span>{h.text}</span>
+                  </button>
+                ))}
+              </nav>
+            )}
+          </aside>
+        )}
+
+        <div
+          ref={scrollRef}
+          className="doc-editor-scroll"
+          onScroll={handleScroll}
+          onClick={(event) => {
+            if (event.target === event.currentTarget) focusEditorAt("end");
+          }}
+        >
+          <div
+            className="doc-editor"
+            onContextMenu={openContextMenu}
+            onClick={(event) => {
+              if (event.target === event.currentTarget) focusEditorAt("end");
+            }}
+          >
+            <div className="doc-cover">
+              <input
+                className="doc-cover-title"
+                type="text"
+                value={card.title}
+                placeholder="无标题笔记"
+                aria-label="笔记标题"
+                spellCheck={false}
+                maxLength={80}
+                onChange={(event) => st().updateDoc(card.id, { title: event.target.value })}
+                onKeyDown={(event) => {
+                  if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    focusEditorAt("start");
+                  }
+                }}
+              />
+            </div>
+
+            <div className="doc-crepe-wrap" style={{ display: mode === "source" ? "none" : undefined }}>
+              <div ref={rootRef} className="doc-crepe-root" />
+              {!ready && <div className="doc-editor-loading">正在打开编辑器…</div>}
+            </div>
+
+            {mode === "source" && (
+              <div className="doc-source-wrap">
+                <textarea
+                  ref={sourceRef}
+                  className="doc-source-textarea"
+                  value={card.markdown}
+                  placeholder="直接编写 Markdown 源码… 支持 $行内公式$、$$独立公式$$、表格、代码块，直接拖入或粘贴图片"
+                  spellCheck={false}
+                  aria-label="Markdown 源码"
+                  onChange={(event) => st().updateDoc(card.id, { markdown: event.target.value })}
+                  onKeyDown={onSourceKeyDown}
+                />
+              </div>
+            )}
+
+            <div
+              className="doc-bottom-pad"
+              aria-hidden="true"
+              onClick={() => focusEditorAt("end")}
+            />
+          </div>
+        </div>
+      </div>
+
+      {dragOver && (
+        <div className="doc-drop-mask" aria-hidden="true">
+          <div className="doc-drop-card">
+            <ImageIcon size={22} />
+            <span>松开鼠标，把图片插入这篇笔记（也可以直接粘贴截图）</span>
+          </div>
+        </div>
+      )}
+
+      {ctxMenu && (
+        <ContextMenu
+          x={ctxMenu.x}
+          y={ctxMenu.y}
+          className="doc-ctx-menu"
+          onClose={() => setCtxMenu(null)}
+          items={[]}
+          extra={
+            <div className="doc-ctx-sections" onMouseDown={(event) => event.preventDefault()}>
+              <div className="menu-section">
+                <div className="menu-label">把当前段落变成</div>
+                {renderMenuEntries(blockEntries, true)}
+              </div>
+              <div className="menu-section">
+                <div className="menu-label">插入</div>
+                {renderMenuEntries(insertEntries)}
+              </div>
+              <div className="menu-section">
+                <div className="menu-label">文字样式（先选中文字）</div>
+                {renderMenuEntries(inlineEntries, true)}
+              </div>
+            </div>
+          }
+        />
+      )}
+    </div>
+  );
+}

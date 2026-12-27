@@ -1,0 +1,1927 @@
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
+import {
+  AlignHorizontalSpaceAround,
+  AlignStartHorizontal,
+  AlignStartVertical,
+  AlignVerticalSpaceAround,
+  Columns2,
+  Copy,
+  ImagePlus,
+  LayoutGrid,
+  Maximize2,
+  Minus,
+  Palette,
+  Plus,
+  Rows2,
+  Trash2,
+  X,
+} from "lucide-react";
+import {
+  CARD_COLORS,
+  DEFAULT_CONNECTOR_STYLE,
+  DEFAULT_CONNECTOR_WIDTH,
+  type BoardNode,
+  type Camera,
+  type Card,
+  type CardColor,
+  type Column,
+  type Connector,
+  type ConnectorSide,
+  type FreeCard,
+} from "../types";
+import {
+  clamp,
+  COLUMN_GAP,
+  currentBoard,
+  findCardInBoard,
+  findItemLocation,
+  FOLDER_SIZE,
+  round,
+} from "../lib/model";
+import {
+  arrangeLayoutBoxes,
+  snapFreeCardPosition,
+  type ArrangeMode,
+  type LayoutBox,
+  type SnapGuide,
+} from "../lib/cardLayout";
+import {
+  selectCamera,
+  selectCurrentBoard,
+  useWorkspace,
+} from "../store/useWorkspace";
+import { CardView } from "./Cards";
+import { ColumnView } from "./ColumnView";
+import {
+  ConnectorsLayer,
+  anchorForCard,
+  connectorBoxElement,
+  connectorCurve,
+  connectorDash,
+  draftCurve,
+  facingSide,
+  findEndpointElement,
+  type Anchor,
+  type Point,
+  type RectBox,
+} from "./Connectors";
+
+interface CanvasProps {
+  onCardMenu: (event: ReactMouseEvent, card: Card, columnId?: string) => void;
+  onColumnMenu: (event: ReactMouseEvent, column: Column) => void;
+  onConnectorMenu: (event: ReactMouseEvent, connector: Connector) => void;
+}
+
+const DEFAULT_CAMERA: Camera = { x: 108, y: 56, zoom: 1 };
+const FALLBACK_WIDTH = 980;
+
+/* ------------------------------------------------------------------ */
+/* Drag & drop helpers for cards <-> columns                           */
+/* ------------------------------------------------------------------ */
+
+export type DropTargetRef =
+  | { kind: "free" }
+  | { kind: "column"; columnId: string; index: number; lineY: number };
+
+/** What sits under the pointer right now: a column (plus the slot to insert at) or the free canvas. */
+export function probeDrop(clientX: number, clientY: number, excludeCardId: string | null): DropTargetRef {
+  const under = document.elementFromPoint(clientX, clientY) as HTMLElement | null;
+  const colEl = under?.closest<HTMLElement>(".column");
+  const columnId = colEl?.dataset.columnId;
+  if (!colEl || !columnId || colEl.classList.contains("is-collapsed")) return { kind: "free" };
+  const cardsEl = colEl.querySelector<HTMLElement>(".column-cards");
+  if (!cardsEl) return { kind: "free" };
+  const box = cardsEl.getBoundingClientRect();
+  const slots = Array.from(cardsEl.querySelectorAll<HTMLElement>(":scope > .column-card-slot")).filter(
+    (slot) => slot.dataset.cardId !== excludeCardId,
+  );
+  if (slots.length === 0) {
+    return { kind: "column", columnId, index: 0, lineY: Math.max(box.top + 8, box.top + box.height / 2 - 8) };
+  }
+  for (let i = 0; i < slots.length; i++) {
+    const r = slots[i].getBoundingClientRect();
+    if (clientY < r.top + r.height / 2) {
+      return { kind: "column", columnId, index: i, lineY: Math.max(box.top - 4, r.top - 5) };
+    }
+  }
+  const last = slots[slots.length - 1].getBoundingClientRect();
+  return { kind: "column", columnId, index: slots.length, lineY: last.bottom + 5 };
+}
+
+/** Floating highlight (ring around the target column + insertion line) drawn outside React's tree. */
+export function createDropIndicator() {
+  let line: HTMLDivElement | null = null;
+  let ring: HTMLDivElement | null = null;
+  const clear = (): void => {
+    line?.remove();
+    line = null;
+    ring?.remove();
+    ring = null;
+  };
+  const show = (target: DropTargetRef): void => {
+    if (target.kind !== "column") {
+      clear();
+      return;
+    }
+    const colEl = document.querySelector<HTMLElement>(`.column[data-column-id="${target.columnId}"]`);
+    const boxEl = colEl?.querySelector<HTMLElement>(".column-cards");
+    if (!colEl || !boxEl) {
+      clear();
+      return;
+    }
+    const cr = colEl.getBoundingClientRect();
+    const br = boxEl.getBoundingClientRect();
+    if (!ring) {
+      ring = document.createElement("div");
+      ring.className = "drag-drop-ring";
+      document.body.appendChild(ring);
+    }
+    ring.style.left = `${cr.left - 3}px`;
+    ring.style.top = `${cr.top - 3}px`;
+    ring.style.width = `${cr.width + 6}px`;
+    ring.style.height = `${cr.height + 6}px`;
+    if (!line) {
+      line = document.createElement("div");
+      line.className = "drag-drop-line";
+      document.body.appendChild(line);
+    }
+    line.style.left = `${br.left + 2}px`;
+    line.style.width = `${Math.max(24, br.width - 4)}px`;
+    line.style.top = `${Math.round(target.lineY - 1.5)}px`;
+  };
+  return { show, clear };
+}
+
+/* ------------------------------------------------------------------ */
+/* Magnetic snapping for connector drafts                              */
+/* ------------------------------------------------------------------ */
+
+const SNAP_SIDES: ConnectorSide[] = ["top", "right", "bottom", "left"];
+/** How close (canvas CSS px) the pointer must get to a card's edge midpoint to snap onto it. */
+const SNAP_RADIUS = 46;
+
+interface ConnectorSnap {
+  cardId: string;
+  cardEl: HTMLElement;
+  side: ConnectorSide;
+  anchor: Anchor;
+}
+
+/**
+ * Find the connection point a connector draft should snap to:
+ *  1. the nearest edge midpoint (anchor) of any visible card within SNAP_RADIUS of the pointer;
+ *  2. otherwise, if the pointer is over a valid card, that card's side facing the fixed/source anchor.
+ * Returns null on blank canvas so the draft can freely follow the pointer there.
+ */
+function findConnectorSnap(
+  canvas: HTMLElement,
+  canvasRect: DOMRect,
+  px: number,
+  py: number,
+  excludeCardId: string,
+  referencePoint: Point,
+): ConnectorSnap | null {
+  let best: ConnectorSnap | null = null;
+  let bestDist = SNAP_RADIUS;
+  const targets = canvas.querySelectorAll<HTMLElement>(".card[data-card-id], .column[data-column-id]");
+  for (const targetEl of targets) {
+    const targetId = targetEl.dataset.cardId ?? targetEl.dataset.columnId;
+    if (!targetId || targetId === excludeCardId) continue;
+    const box = connectorBoxElement(targetEl).getBoundingClientRect();
+    if (box.width < 2 || box.height < 2) continue; // cards in collapsed columns
+    for (const side of SNAP_SIDES) {
+      const anchor = anchorForCard(targetEl, side, canvasRect);
+      const edgePt = anchorForCard(targetEl, side, canvasRect, 0).point;
+      const dist = Math.min(
+        Math.hypot(anchor.point.x - px, anchor.point.y - py),
+        Math.hypot(edgePt.x - px, edgePt.y - py),
+      );
+      if (dist <= bestDist) {
+        bestDist = dist;
+        best = { cardId: targetId, cardEl: targetEl, side, anchor };
+      }
+    }
+  }
+  if (best) return best;
+
+  // Pointer is over a card or column (but not near any edge midpoint): snap to its facing side.
+  // Check cards before columns so hovering a card inside a column snaps to that card.
+  const under = document.elementFromPoint(canvasRect.left + px, canvasRect.top + py) as HTMLElement | null;
+  const underCard = under?.closest<HTMLElement>(".card");
+  const underCardId = underCard?.dataset.cardId;
+  if (underCard && underCardId && underCardId !== excludeCardId) {
+    const box = connectorBoxElement(underCard).getBoundingClientRect();
+    if (box.width < 2 || box.height < 2) return null;
+    const r = underCard.getBoundingClientRect();
+    const side = facingSide(referencePoint, {
+      left: r.left - canvasRect.left,
+      top: r.top - canvasRect.top,
+      width: r.width,
+      height: r.height,
+    });
+    return { cardId: underCardId, cardEl: underCard, side, anchor: anchorForCard(underCard, side, canvasRect) };
+  }
+  const underCol = under?.closest<HTMLElement>(".column");
+  const underColId = underCol?.dataset.columnId;
+  if (underCol && underColId && underColId !== excludeCardId) {
+    const r = underCol.getBoundingClientRect();
+    if (r.width < 2 || r.height < 2) return null;
+    const side = facingSide(referencePoint, {
+      left: r.left - canvasRect.left,
+      top: r.top - canvasRect.top,
+      width: r.width,
+      height: r.height,
+    });
+    return { cardId: underColId, cardEl: underCol, side, anchor: anchorForCard(underCol, side, canvasRect) };
+  }
+  return null;
+}
+
+export function Canvas({ onCardMenu, onColumnMenu, onConnectorMenu }: CanvasProps) {
+  const board = useWorkspace(selectCurrentBoard) as BoardNode | null;
+  const camera = useWorkspace(selectCamera);
+  const pathIds = useWorkspace((s) => s.pathIds);
+  const selection = useWorkspace((s) => s.selection);
+  const selectedCardIds = useWorkspace((s) => s.selectedCardIds);
+  const selectedColumnIds = useWorkspace((s) => s.selectedColumnIds);
+  const panMode = useWorkspace((s) => s.panMode);
+  const openDocId = useWorkspace((s) => s.openDocId);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLDivElement>(null);
+  const worldRef = useRef<HTMLDivElement>(null);
+  const draftPathRef = useRef<SVGPathElement>(null);
+  const draftArrowRef = useRef<SVGPathElement>(null);
+  const draftDotRef = useRef<SVGCircleElement>(null);
+  const draftRingRef = useRef<SVGCircleElement>(null);
+  const draftLayerRef = useRef<SVGSVGElement>(null);
+  const suppressContextRef = useRef(false);
+  const [spaceHeld, setSpaceHeld] = useState(false);
+  const [isPanning, setIsPanning] = useState(false);
+  const [fileDragging, setFileDragging] = useState(false);
+  const [alignGuides, setAlignGuides] = useState<SnapGuide[]>([]);
+  const [marqueeRect, setMarqueeRect] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
+  const [batchColorOpen, setBatchColorOpen] = useState(false);
+  const boardId = pathIds[pathIds.length - 1] ?? "root";
+  const cam = camera ?? DEFAULT_CAMERA;
+  const fittedRef = useRef<string | null>(null);
+
+  const screenToWorld = useCallback(
+    (clientX: number, clientY: number): { x: number; y: number } => {
+      const rect = canvasRef.current?.getBoundingClientRect();
+      const state = useWorkspace.getState();
+      const c = selectCamera(state) ?? DEFAULT_CAMERA;
+      if (!rect) return { x: 0, y: 0 };
+      return { x: (clientX - rect.left - c.x) / c.zoom, y: (clientY - rect.top - c.y) / c.zoom };
+    },
+    [],
+  );
+
+  const fitToContent = useCallback(() => {
+    const canvas = canvasRef.current;
+    const world = worldRef.current;
+    const state = useWorkspace.getState();
+    const current = selectCurrentBoard(state);
+    if (!canvas || !world || !current) return;
+    const objects = Array.from(
+      world.querySelectorAll<HTMLElement>(":scope > .column, :scope > .free-card"),
+    );
+    const leftInset = 104;
+    const rightInset = 48;
+    const topInset = 36;
+    const bottomInset = 84;
+    if (objects.length === 0) {
+      state.setCamera({ ...DEFAULT_CAMERA });
+      return;
+    }
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const el of objects) {
+      minX = Math.min(minX, el.offsetLeft);
+      minY = Math.min(minY, el.offsetTop);
+      maxX = Math.max(maxX, el.offsetLeft + el.offsetWidth);
+      maxY = Math.max(maxY, el.offsetTop + el.offsetHeight);
+    }
+    const contentW = Math.max(1, maxX - minX);
+    const contentH = Math.max(1, maxY - minY);
+    const availW = Math.max(120, canvas.clientWidth - leftInset - rightInset);
+    const availH = Math.max(120, canvas.clientHeight - topInset - bottomInset);
+    const zoom = clamp(Math.min(1, availW / contentW, availH / contentH), 0.2, 1);
+    const hasFree = current.freeCards.length > 0;
+    let x: number;
+    let y: number;
+    if (hasFree) {
+      x = leftInset + (availW - contentW * zoom) / 2 - minX * zoom;
+      y = topInset + (availH - contentH * zoom) / 2 - minY * zoom;
+    } else {
+      x = leftInset - minX * zoom;
+      y = topInset - minY * zoom;
+    }
+    state.setCamera({ x: round(x), y: round(y), zoom: Math.round(zoom * 1000) / 1000 });
+  }, []);
+
+  /* First open of a board without a saved camera: fit its content. */
+  useEffect(() => {
+    if (!board) return;
+    if (camera === null && fittedRef.current !== boardId) {
+      fittedRef.current = boardId;
+      const frame = window.requestAnimationFrame(() => fitToContent());
+      return () => window.cancelAnimationFrame(frame);
+    }
+    fittedRef.current = boardId;
+  }, [boardId, camera, board, fitToContent]);
+
+  useEffect(() => {
+    fittedRef.current = null;
+    const canvas = canvasRef.current;
+    if (canvas) {
+      canvas.focus({ preventScroll: true });
+    }
+  }, [boardId]);
+
+  /* Track viewport size for toolbar placement. */
+  useEffect(() => {
+    const stage = stageRef.current;
+    if (!stage) return;
+    const update = (): void => {
+      useWorkspace.getState().setViewport(stage.clientWidth, stage.clientHeight);
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(stage);
+    return () => observer.disconnect();
+  }, []);
+
+  /* Drag image files from Windows Explorer (or another app) onto the canvas → image cards at the drop point. */
+  useEffect(() => {
+    const hasFiles = (event: DragEvent): boolean => Boolean(event.dataTransfer && Array.from(event.dataTransfer.types || []).includes("Files"));
+    const insideCanvas = (x: number, y: number): boolean => {
+      const canvas = canvasRef.current;
+      if (!canvas) return false;
+      const rect = canvas.getBoundingClientRect();
+      if (x < rect.left || x > rect.right || y < rect.top || y > rect.bottom) return false;
+      const under = document.elementFromPoint(x, y) as HTMLElement | null;
+      return Boolean(under?.closest(".canvas")) && !under?.closest(".zoom-bar");
+    };
+    const indicator = createDropIndicator();
+    let depth = 0;
+
+    // Drags that happen inside the full-page note editor must not light up the canvas drop hint.
+    const fromDocPage = (event: DragEvent): boolean =>
+      Boolean((event.target as HTMLElement | null)?.closest?.(".doc-page"));
+    const onDragEnter = (event: DragEvent): void => {
+      if (!hasFiles(event) || fromDocPage(event)) return;
+      event.preventDefault();
+      depth += 1;
+      setFileDragging(true);
+    };
+    const onDragOver = (event: DragEvent): void => {
+      if (!hasFiles(event) || fromDocPage(event)) return;
+      event.preventDefault();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
+      if (insideCanvas(event.clientX, event.clientY)) indicator.show(probeDrop(event.clientX, event.clientY, null));
+      else indicator.clear();
+    };
+    const onDragLeave = (event: DragEvent): void => {
+      if (!hasFiles(event) || fromDocPage(event)) return;
+      depth = Math.max(0, depth - 1);
+      if (depth === 0) {
+        setFileDragging(false);
+        indicator.clear();
+      }
+    };
+    const onDrop = (event: DragEvent): void => {
+      if (!hasFiles(event) || fromDocPage(event)) return;
+      event.preventDefault();
+      depth = 0;
+      setFileDragging(false);
+      indicator.clear();
+      const canvas = canvasRef.current;
+      const data = event.dataTransfer;
+      if (!canvas || !data) return;
+      const x = event.clientX;
+      const y = event.clientY;
+      if (!insideCanvas(x, y)) return; // dropped outside the canvas: ignore (the global guard still blocks navigation)
+      const files = Array.from(data.files || []);
+      if (files.length === 0) return;
+      const rect = canvas.getBoundingClientRect();
+      const state = useWorkspace.getState();
+      const cam = selectCamera(state) ?? DEFAULT_CAMERA;
+      const worldX = (x - rect.left - cam.x) / cam.zoom;
+      const worldY = (y - rect.top - cam.y) / cam.zoom;
+      const dropLinkEl = (document.elementFromPoint(x, y) as HTMLElement | null)?.closest<HTMLElement>(".card.card-link");
+      const dropLinkId = dropLinkEl?.dataset.cardId;
+      const target = probeDrop(x, y, null);
+      const api = window.mila;
+
+      void (async () => {
+        if (dropLinkId) {
+          for (const file of files) {
+            const filePath = api?.files.getPath(file) ?? "";
+            if (!filePath) continue;
+            let imported: { asset: string } | null = null;
+            try {
+              imported = await api!.assets.importImage(filePath);
+            } catch (error) {
+              console.error("[Mila] 导入链接封面图失败", error);
+            }
+            if (imported) {
+              useWorkspace.getState().updateCard(dropLinkId, undefined, (c) => {
+                if (c.type === "link") c.asset = imported!.asset;
+              });
+              useWorkspace.getState().showToast("已设置链接图片");
+              return;
+            }
+          }
+          useWorkspace.getState().showToast("只支持图片文件：png / jpg / gif / webp / svg / bmp / avif");
+          return;
+        }
+        let added = 0;
+        let skipped = 0;
+        for (const file of files) {
+          const filePath = api?.files.getPath(file) ?? "";
+          if (!filePath) {
+            skipped += 1;
+            continue;
+          }
+          let imported: { asset: string } | null = null;
+          try {
+            imported = await api!.assets.importImage(filePath);
+          } catch (error) {
+            console.error("[Mila] 导入图片失败", error);
+          }
+          if (!imported) {
+            skipped += 1;
+            continue;
+          }
+          const ws = useWorkspace.getState();
+          if (target.kind === "column") {
+            await ws.addCardToColumn(target.columnId, "image", target.index + added, imported.asset);
+          } else {
+            // Several images dropped together are fanned out slightly so they don't stack exactly.
+            const spread = (added * 28) / cam.zoom;
+            await ws.addFreeCardAt("image", worldX + spread, worldY + spread, imported.asset);
+          }
+          added += 1;
+        }
+        const current = useWorkspace.getState();
+        if (added > 0) {
+          current.showToast(
+            skipped > 0
+              ? `已添加 ${added} 张图片，${skipped} 个文件不是支持的图片`
+              : added === 1
+                ? "已添加图片 · 在图片下方写说明，按住图片即可拖动"
+                : `已添加 ${added} 张图片，已自动错开摆放`,
+          );
+        } else if (skipped > 0) {
+          current.showToast("只支持图片文件：png / jpg / gif / webp / svg / bmp / avif");
+        }
+      })();
+    };
+
+    window.addEventListener("dragenter", onDragEnter);
+    window.addEventListener("dragover", onDragOver);
+    window.addEventListener("dragleave", onDragLeave);
+    window.addEventListener("drop", onDrop);
+    return () => {
+      window.removeEventListener("dragenter", onDragEnter);
+      window.removeEventListener("dragover", onDragOver);
+      window.removeEventListener("dragleave", onDragLeave);
+      window.removeEventListener("drop", onDrop);
+      indicator.clear();
+    };
+  }, []);
+
+  /* Wheel: pan; Ctrl/Cmd + wheel: zoom around pointer. */
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const onWheel = (event: WheelEvent): void => {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest(".zoom-bar")) return;
+      event.preventDefault();
+      const state = useWorkspace.getState();
+      const c = selectCamera(state) ?? DEFAULT_CAMERA;
+      if (event.ctrlKey || event.metaKey) {
+        const rect = canvas.getBoundingClientRect();
+        const px = event.clientX - rect.left;
+        const py = event.clientY - rect.top;
+        const nextZoom = clamp(c.zoom * Math.exp(-event.deltaY * 0.0015), 0.2, 2.5);
+        const wx = (px - c.x) / c.zoom;
+        const wy = (py - c.y) / c.zoom;
+        state.setCamera({ x: px - wx * nextZoom, y: py - wy * nextZoom, zoom: nextZoom });
+      } else {
+        const horizontal = event.shiftKey && Math.abs(event.deltaX) < Math.abs(event.deltaY);
+        const dx = horizontal ? event.deltaY : event.deltaX;
+        const dy = horizontal ? 0 : event.deltaY;
+        state.setCamera({ x: c.x - dx, y: c.y - dy, zoom: c.zoom });
+      }
+    };
+    canvas.addEventListener("wheel", onWheel, { passive: false });
+    return () => canvas.removeEventListener("wheel", onWheel);
+  }, []);
+
+  /* Space held: pan cursor + allow dragging from anywhere. */
+  useEffect(() => {
+    const isEditable = (target: EventTarget | null): boolean => {
+      const el = target as HTMLElement | null;
+      return Boolean(el?.closest("input, textarea, [contenteditable='true'], [contenteditable]"));
+    };
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.code !== "Space" || isEditable(event.target)) return;
+      const state = useWorkspace.getState();
+      if (state.view !== "board" || state.openDocId !== null) return;
+      event.preventDefault();
+      setSpaceHeld(true);
+    };
+    const onKeyUp = (event: KeyboardEvent): void => {
+      if (event.code === "Space") setSpaceHeld(false);
+    };
+    const onBlur = (): void => setSpaceHeld(false);
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("blur", onBlur);
+    };
+  }, []);
+
+  /* Keyboard shortcuts for canvas actions (editing fields keep native shortcuts). */
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent): void => {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest("input, textarea, [contenteditable='true'], [contenteditable]")) return;
+      if (target?.closest(".dialog-overlay")) return;
+      const state = useWorkspace.getState();
+      if (state.view !== "board" || !state.doc) return;
+      // The full-page note editor covers the board: canvas shortcuts (Delete, undo, arrows…) must not
+      // delete or move the card sitting underneath the page.
+      if (state.openDocId !== null || target?.closest(".doc-page")) return;
+      const mod = event.ctrlKey || event.metaKey;
+      if (mod && event.key.toLowerCase() === "z") {
+        event.preventDefault();
+        if (event.shiftKey) state.redo();
+        else state.undo();
+        return;
+      }
+      if (mod && event.key.toLowerCase() === "y") {
+        event.preventDefault();
+        state.redo();
+        return;
+      }
+      if (mod && event.key.toLowerCase() === "a") {
+        const boardNow = currentBoard(state.doc.root, state.pathIds);
+        if (boardNow.freeCards.length > 0 || boardNow.columns.length > 0) {
+          event.preventDefault();
+          state.setMultiSelection(
+            boardNow.freeCards.map((f) => f.card.id),
+            boardNow.columns.map((c) => c.id),
+          );
+        }
+        return;
+      }
+      if (mod && event.key.toLowerCase() === "d") {
+        if (state.selectedCardIds.length > 0 || state.selectedColumnIds.length > 0 || state.selection?.kind === "card") {
+          event.preventDefault();
+          state.batchDuplicate();
+        }
+        return;
+      }
+      if (mod || event.altKey) return;
+      const totalSelected = state.selectedCardIds.length + state.selectedColumnIds.length;
+      if (event.key === "Delete" || event.key === "Backspace") {
+        if (totalSelected > 0 || state.selection) {
+          event.preventDefault();
+          state.deleteSelection();
+        }
+        return;
+      }
+      if (event.key === "Escape") {
+        setBatchColorOpen(false);
+        if (state.panMode) {
+          event.preventDefault();
+          state.setPanMode(false);
+        }
+        if (totalSelected > 0 || state.selection) {
+          event.preventDefault();
+          state.clearSelection();
+        }
+        return;
+      }
+      if (event.key === "Enter" && state.selection?.kind === "card" && totalSelected <= 1) {
+        const boardNow = currentBoard(state.doc.root, state.pathIds);
+        const card = findCardInBoard(boardNow, state.selection.id);
+        if (card?.type === "folder") {
+          event.preventDefault();
+          state.enterFolder(card.id);
+        } else if (card?.type === "doc") {
+          event.preventDefault();
+          state.openDoc(card.id);
+        }
+        return;
+      }
+      if (event.key.startsWith("Arrow") && (totalSelected > 0 || state.selection)) {
+        const step = event.shiftKey ? 32 : 8;
+        const dx = event.key === "ArrowLeft" ? -step : event.key === "ArrowRight" ? step : 0;
+        const dy = event.key === "ArrowUp" ? -step : event.key === "ArrowDown" ? step : 0;
+        const boardNow = currentBoard(state.doc.root, state.pathIds);
+        if (totalSelected > 1) {
+          event.preventDefault();
+          const cardSet = new Set(state.selectedCardIds);
+          const colSet = new Set(state.selectedColumnIds);
+          const cardUpdates = boardNow.freeCards
+            .filter((f) => cardSet.has(f.card.id))
+            .map((f) => ({ id: f.card.id, x: f.x + dx, y: f.y + dy }));
+          const colUpdates = boardNow.columns
+            .filter((c) => colSet.has(c.id))
+            .map((c) => ({ id: c.id, x: c.x + dx, y: c.y + dy }));
+          state.moveBoardItems(cardUpdates, colUpdates);
+        } else if (state.selection?.kind === "column") {
+          const col = boardNow.columns.find((c) => c.id === state.selection!.id);
+          if (col) {
+            event.preventDefault();
+            state.moveColumn(col.id, col.x + dx, col.y + dy);
+          }
+        } else if (state.selection) {
+          const loc = findItemLocation(boardNow, state.selection.id);
+          if (loc && !loc.column) {
+            const free = boardNow.freeCards[loc.freeIndex];
+            event.preventDefault();
+            state.moveFreeCard(free.card.id, free.x + dx, free.y + dy);
+          }
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  const startPan = (event: ReactPointerEvent): void => {
+    if (event.button !== 0 && event.button !== 1 && event.button !== 2) return;
+    const isRightButton = event.button === 2;
+    if (!isRightButton) event.preventDefault();
+    const state = useWorkspace.getState();
+    const c = selectCamera(state) ?? DEFAULT_CAMERA;
+    const startX = event.clientX;
+    const startY = event.clientY;
+    const camStart = { ...c };
+    let moved = false;
+    if (!isRightButton) setIsPanning(true);
+    canvasRef.current?.focus({ preventScroll: true });
+    const onMove = (ev: PointerEvent): void => {
+      const dx = ev.clientX - startX;
+      const dy = ev.clientY - startY;
+      if (!moved && Math.hypot(dx, dy) > (isRightButton ? 5 : 3)) {
+        moved = true;
+        if (isRightButton) {
+          suppressContextRef.current = true;
+          setIsPanning(true);
+        }
+      }
+      if (!moved) return;
+      ev.preventDefault();
+      useWorkspace.getState().setCamera({ x: camStart.x + dx, y: camStart.y + dy, zoom: camStart.zoom });
+    };
+    const onUp = (): void => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
+      setIsPanning(false);
+      if (isRightButton && moved) {
+        window.setTimeout(() => {
+          suppressContextRef.current = false;
+        }, 60);
+        return;
+      }
+      if (!moved && !isRightButton) {
+        const st = useWorkspace.getState();
+        st.clearSelection();
+        if (st.editBase !== null) st.endEdit();
+      }
+    };
+    const onCancel = (): void => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
+      setIsPanning(false);
+      suppressContextRef.current = false;
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onCancel);
+  };
+
+  /**
+   * Start dragging a new connection from one of a card's four edge dots.
+   * A rubber-band line follows the pointer and magnetically snaps to the nearest edge midpoint
+   * (or to the facing side of the card under the pointer); releasing creates the link at that snap point.
+   */
+  const startConnect = (
+    event: ReactPointerEvent,
+    endpointId: string,
+    side: ConnectorSide,
+    endpointKind: "card" | "column" = "card",
+  ): void => {
+    if (event.button !== 0) return;
+    const canvas = canvasRef.current;
+    const pathEl = draftPathRef.current;
+    const arrowEl = draftArrowRef.current;
+    const dotEl = draftDotRef.current;
+    const ringEl = draftRingRef.current;
+    const layerEl = draftLayerRef.current;
+    if (!canvas || !pathEl || !arrowEl || !dotEl || !ringEl || !layerEl) return;
+    const workspace = useWorkspace.getState();
+    if (!selectCurrentBoard(workspace)) return;
+    event.preventDefault();
+    event.stopPropagation();
+
+    const srcEl = findEndpointElement(canvas, endpointId);
+    if (!srcEl) return;
+    const cRect = canvas.getBoundingClientRect();
+    const anchor = anchorForCard(srcEl, side, cRect);
+    const previewDash = connectorDash(DEFAULT_CONNECTOR_STYLE, DEFAULT_CONNECTOR_WIDTH) ?? "none";
+    layerEl.style.setProperty("--draft-color", "var(--conn-default)");
+    layerEl.style.setProperty("--draft-width", `${DEFAULT_CONNECTOR_WIDTH}px`);
+    layerEl.style.setProperty("--draft-dash", previewDash);
+    const startX = event.clientX;
+    const startY = event.clientY;
+    let moved = false;
+    let hoverEl: HTMLElement | null = null;
+    let snap: { cardId: string; side: ConnectorSide } | null = null;
+    let lastSnapKey = "";
+
+    const triggerSnapPulse = (): void => {
+      layerEl.classList.remove("is-snap-pulse");
+      void layerEl.getBoundingClientRect();
+      layerEl.classList.add("is-snap-pulse");
+    };
+
+    const setTarget = (cardEl: HTMLElement | null, snapSide: ConnectorSide | null): void => {
+      if (hoverEl && hoverEl !== cardEl) {
+        hoverEl.classList.remove("connect-target");
+        delete hoverEl.dataset.snapSide;
+      }
+      hoverEl = cardEl;
+      if (!hoverEl) return;
+      hoverEl.classList.add("connect-target");
+      if (snapSide) hoverEl.dataset.snapSide = snapSide;
+      else delete hoverEl.dataset.snapSide;
+    };
+
+    const updateDraft = (clientX: number, clientY: number): void => {
+      const px = clientX - cRect.left;
+      const py = clientY - cRect.top;
+      const found = findConnectorSnap(canvas, cRect, px, py, endpointId, anchor.point);
+      if (found) {
+        snap = { cardId: found.cardId, side: found.side };
+        const curve = connectorCurve(
+          anchor.point,
+          anchor.normal,
+          found.anchor.point,
+          found.anchor.normal,
+          DEFAULT_CONNECTOR_WIDTH,
+          0,
+          cam.zoom || 1,
+        );
+        pathEl.setAttribute("d", curve.d);
+        arrowEl.setAttribute("d", curve.arrow);
+        dotEl.style.opacity = "0";
+        ringEl.style.opacity = "0";
+        layerEl.classList.add("is-snapped");
+        const nextKey = `${found.cardId}:${found.side}`;
+        if (nextKey !== lastSnapKey) {
+          lastSnapKey = nextKey;
+          triggerSnapPulse();
+        }
+        setTarget(found.cardEl, found.side);
+      } else {
+        snap = null;
+        lastSnapKey = "";
+        pathEl.setAttribute("d", draftCurve(anchor.point, anchor.normal, { x: px, y: py }));
+        arrowEl.removeAttribute("d");
+        dotEl.setAttribute("cx", String(round(px)));
+        dotEl.setAttribute("cy", String(round(py)));
+        dotEl.style.opacity = "1";
+        ringEl.style.opacity = "0";
+        layerEl.classList.remove("is-snapped", "is-snap-pulse");
+        setTarget(null, null);
+      }
+    };
+    const clearDraft = (): void => {
+      pathEl.removeAttribute("d");
+      arrowEl.removeAttribute("d");
+      dotEl.setAttribute("cx", "-20");
+      dotEl.setAttribute("cy", "-20");
+      dotEl.style.opacity = "0";
+      ringEl.style.opacity = "0";
+      layerEl.classList.remove("is-snapped", "is-snap-pulse");
+      layerEl.style.removeProperty("--draft-color");
+      layerEl.style.removeProperty("--draft-width");
+      layerEl.style.removeProperty("--draft-dash");
+    };
+
+    workspace.select({ kind: endpointKind, id: endpointId });
+    document.body.classList.add("is-connecting");
+    updateDraft(event.clientX, event.clientY);
+    try {
+      canvas.setPointerCapture(event.pointerId);
+    } catch {
+      /* not fatal: window listeners still receive the pointer events */
+    }
+
+    const cleanup = (): void => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
+      window.removeEventListener("keydown", onKey, true);
+      try {
+        if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
+      } catch {
+        /* ignore */
+      }
+      document.body.classList.remove("is-connecting");
+      setTarget(null, null);
+      clearDraft();
+    };
+
+    const onMove = (ev: PointerEvent): void => {
+      updateDraft(ev.clientX, ev.clientY);
+    };
+    const onUp = (): void => {
+      const chosen = snap;
+      cleanup();
+      if (!chosen) return; // released away from every connection point: cancel
+      const result = useWorkspace.getState().addConnector(endpointId, side, chosen.cardId, chosen.side);
+      if (result === "exists") useWorkspace.getState().showToast("这组完全相同的连线已经存在了 · 可以换个边缘圆点或反向连一条");
+    };
+    const onCancel = (): void => cleanup();
+    const onKey = (ev: KeyboardEvent): void => {
+      if (ev.key === "Escape") {
+        ev.preventDefault();
+        ev.stopPropagation();
+        cleanup();
+      }
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onCancel);
+    window.addEventListener("keydown", onKey, true);
+  };
+
+  /**
+   * Grab either end of an existing connector (the tail or the arrow head), pull it away and drop it
+   * onto another card / edge to re-attach it. Pulling it loose onto blank space removes the connector
+   * (undoable with Ctrl+Z); pressing Esc cancels without deleting.
+   */
+  const startRetarget = (event: ReactPointerEvent, connectorId: string, end: "from" | "to"): void => {
+    if (event.button !== 0) return;
+    const canvas = canvasRef.current;
+    const pathEl = draftPathRef.current;
+    const arrowEl = draftArrowRef.current;
+    const dotEl = draftDotRef.current;
+    const ringEl = draftRingRef.current;
+    const layerEl = draftLayerRef.current;
+    if (!canvas || !pathEl || !arrowEl || !dotEl || !ringEl || !layerEl) return;
+    const workspace = useWorkspace.getState();
+    const boardNow = selectCurrentBoard(workspace);
+    if (!boardNow) return;
+    const connector = (boardNow.connectors ?? []).find((c) => c.id === connectorId);
+    if (!connector) return;
+    const fixedCardId = end === "to" ? connector.from : connector.to;
+    const fixedSide: ConnectorSide = end === "to" ? connector.fromSide ?? "right" : connector.toSide ?? "left";
+    const fixedCard = findEndpointElement(canvas, fixedCardId);
+    if (!fixedCard) return;
+
+    event.preventDefault();
+    event.stopPropagation();
+    const cRect = canvas.getBoundingClientRect();
+    const fixedAnchor = anchorForCard(fixedCard, fixedSide, cRect);
+    const connColor = connector.color ?? "var(--conn-default)";
+    const connWidth = connector.width ?? DEFAULT_CONNECTOR_WIDTH;
+    const connDash = connectorDash(connector.lineStyle ?? DEFAULT_CONNECTOR_STYLE, connWidth) ?? "none";
+    layerEl.style.setProperty("--draft-color", connColor);
+    layerEl.style.setProperty("--draft-width", `${connWidth}px`);
+    layerEl.style.setProperty("--draft-dash", connDash);
+    workspace.select({ kind: "connector", id: connectorId });
+
+    // Dim the original line while its loose end follows the pointer.
+    const groupEl = canvas.querySelector<SVGElement>(`.connector-group[data-connector-id="${connectorId}"]`);
+    const previousOpacity = groupEl ? groupEl.style.opacity : "";
+    if (groupEl) groupEl.style.opacity = "0.12";
+    document.body.classList.add("is-retargeting");
+    const startX = event.clientX;
+    const startY = event.clientY;
+    let moved = false;
+    let hoverEl: HTMLElement | null = null;
+    let snap: { cardId: string; side: ConnectorSide } | null = null;
+    let lastSnapKey = "";
+
+    const triggerSnapPulse = (): void => {
+      layerEl.classList.remove("is-snap-pulse");
+      void layerEl.getBoundingClientRect();
+      layerEl.classList.add("is-snap-pulse");
+    };
+
+    const setTarget = (cardEl: HTMLElement | null, snapSide: ConnectorSide | null): void => {
+      if (hoverEl && hoverEl !== cardEl) {
+        hoverEl.classList.remove("connect-target");
+        delete hoverEl.dataset.snapSide;
+      }
+      hoverEl = cardEl;
+      if (!hoverEl) return;
+      hoverEl.classList.add("connect-target");
+      if (snapSide) hoverEl.dataset.snapSide = snapSide;
+      else delete hoverEl.dataset.snapSide;
+    };
+
+    const updateDraft = (clientX: number, clientY: number): void => {
+      const px = clientX - cRect.left;
+      const py = clientY - cRect.top;
+      const found = findConnectorSnap(canvas, cRect, px, py, fixedCardId, fixedAnchor.point);
+      if (found) {
+        snap = { cardId: found.cardId, side: found.side };
+        const fromAnchor = end === "to" ? fixedAnchor : found.anchor;
+        const toAnchor = end === "to" ? found.anchor : fixedAnchor;
+        const curve = connectorCurve(
+          fromAnchor.point,
+          fromAnchor.normal,
+          toAnchor.point,
+          toAnchor.normal,
+          connWidth,
+          0,
+          cam.zoom || 1,
+        );
+        pathEl.setAttribute("d", curve.d);
+        arrowEl.setAttribute("d", curve.arrow);
+        dotEl.style.opacity = "0";
+        ringEl.style.opacity = "0";
+        layerEl.classList.add("is-snapped");
+        layerEl.classList.remove("is-detaching");
+        const nextKey = `${found.cardId}:${found.side}`;
+        if (nextKey !== lastSnapKey) {
+          lastSnapKey = nextKey;
+          triggerSnapPulse();
+        }
+        setTarget(found.cardEl, found.side);
+      } else {
+        snap = null;
+        lastSnapKey = "";
+        pathEl.setAttribute("d", draftCurve(fixedAnchor.point, fixedAnchor.normal, { x: px, y: py }));
+        arrowEl.removeAttribute("d");
+        dotEl.setAttribute("cx", String(round(px)));
+        dotEl.setAttribute("cy", String(round(py)));
+        dotEl.style.opacity = "1";
+        ringEl.style.opacity = "0";
+        layerEl.classList.remove("is-snapped", "is-snap-pulse");
+        layerEl.classList.toggle("is-detaching", moved);
+        setTarget(null, null);
+      }
+    };
+    const clearDraft = (): void => {
+      pathEl.removeAttribute("d");
+      arrowEl.removeAttribute("d");
+      dotEl.setAttribute("cx", "-20");
+      dotEl.setAttribute("cy", "-20");
+      dotEl.style.opacity = "0";
+      ringEl.style.opacity = "0";
+      layerEl.classList.remove("is-snapped", "is-snap-pulse", "is-detaching");
+      layerEl.style.removeProperty("--draft-color");
+      layerEl.style.removeProperty("--draft-width");
+      layerEl.style.removeProperty("--draft-dash");
+    };
+
+    updateDraft(event.clientX, event.clientY);
+    try {
+      canvas.setPointerCapture(event.pointerId);
+    } catch {
+      /* ignore */
+    }
+
+    const cleanup = (): void => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
+      window.removeEventListener("keydown", onKey, true);
+      try {
+        if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
+      } catch {
+        /* ignore */
+      }
+      document.body.classList.remove("is-retargeting");
+      if (groupEl) groupEl.style.opacity = previousOpacity;
+      setTarget(null, null);
+      clearDraft();
+    };
+    const onMove = (ev: PointerEvent): void => {
+      if (!moved && Math.hypot(ev.clientX - startX, ev.clientY - startY) > 6) moved = true;
+      updateDraft(ev.clientX, ev.clientY);
+    };
+    const onUp = (): void => {
+      const chosen = snap;
+      const wasDragged = moved;
+      cleanup();
+      if (!chosen) {
+        // Pulled off onto blank space: cancel/delete the connector (simple click without drag keeps it).
+        if (wasDragged) {
+          const ws = useWorkspace.getState();
+          ws.select({ kind: "connector", id: connectorId });
+          ws.deleteSelection();
+        }
+        return;
+      }
+      const result = useWorkspace.getState().moveConnectorEndpoint(connectorId, end, chosen.cardId, chosen.side);
+      if (result === "exists") {
+        useWorkspace.getState().showToast("这组完全相同的连线已经存在了 · 换个卡片或边缘试试");
+      }
+    };
+    const onCancel = (): void => cleanup();
+    const onKey = (ev: KeyboardEvent): void => {
+      if (ev.key === "Escape") {
+        ev.preventDefault();
+        ev.stopPropagation();
+        cleanup();
+      }
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onCancel);
+    window.addEventListener("keydown", onKey, true);
+  };
+
+  const measureFreeBox = useCallback((free: FreeCard): LayoutBox => {
+    const el = worldRef.current?.querySelector<HTMLElement>(`.free-card[data-free-id="${free.card.id}"]`);
+    const width = el?.offsetWidth || (free.card.type === "folder" ? FOLDER_SIZE : free.width || 288);
+    const height = el?.offsetHeight || (free.card.type === "folder" ? 132 : 140);
+    return {
+      id: free.card.id,
+      x: free.x,
+      y: free.y,
+      width,
+      height,
+      isFolder: free.card.type === "folder",
+    };
+  }, []);
+
+  const measureColumnBox = useCallback((col: Column): LayoutBox => {
+    const el = worldRef.current?.querySelector<HTMLElement>(`.column[data-column-id="${col.id}"]`);
+    return {
+      id: `col:${col.id}`,
+      x: col.x,
+      y: col.y,
+      width: el?.offsetWidth || col.width,
+      height: el?.offsetHeight || 220,
+      isFolder: false,
+    };
+  }, []);
+
+  const applyArrange = useCallback(
+    (mode: ArrangeMode): void => {
+      const state = useWorkspace.getState();
+      const boardNow = selectCurrentBoard(state);
+      const total = state.selectedCardIds.length + state.selectedColumnIds.length;
+      if (!boardNow || total < 2) return;
+      const cardSet = new Set(state.selectedCardIds);
+      const colSet = new Set(state.selectedColumnIds);
+      const selectedFree = boardNow.freeCards.filter((f) => cardSet.has(f.card.id));
+      const selectedCols = boardNow.columns.filter((c) => colSet.has(c.id));
+      const boxes: LayoutBox[] = [
+        ...selectedFree.map((f) => measureFreeBox(f)),
+        ...selectedCols.map((c) => measureColumnBox(c)),
+      ];
+      if (boxes.length < 2) return;
+      const arranged = arrangeLayoutBoxes(boxes, mode);
+      const cardUpdates: Array<{ id: string; x: number; y: number }> = [];
+      const colUpdates: Array<{ id: string; x: number; y: number }> = [];
+      for (const pos of arranged) {
+        if (pos.id.startsWith("col:")) colUpdates.push({ id: pos.id.slice(4), x: pos.x, y: pos.y });
+        else cardUpdates.push(pos);
+      }
+      const labels: Record<ArrangeMode, string> = {
+        row: "已并排等距排列",
+        column: "已并列等距排列",
+        grid: "已按网格整齐排列",
+        "distribute-h": "已水平等距分布",
+        "distribute-v": "已垂直等距分布",
+        "align-top": "已顶部齐平对齐",
+        "align-left": "已左侧齐平对齐",
+      };
+      state.moveBoardItems(cardUpdates, colUpdates, `${labels[mode]}（${boxes.length} 项）`);
+      window.requestAnimationFrame(() => window.dispatchEvent(new Event("mila:layout")));
+    },
+    [measureFreeBox, measureColumnBox],
+  );
+
+  useEffect(() => {
+    const onArrange = (event: Event): void => {
+      const mode = (event as CustomEvent<ArrangeMode>).detail;
+      if (mode) applyArrange(mode);
+    };
+    window.addEventListener("mila:arrange", onArrange);
+    return () => window.removeEventListener("mila:arrange", onArrange);
+  }, [applyArrange]);
+
+  useEffect(() => {
+    if (selectedCardIds.length + selectedColumnIds.length < 2) setBatchColorOpen(false);
+  }, [selectedCardIds.length, selectedColumnIds.length]);
+
+  /** Unified group drag for any mix of multi-selected free cards, folders, and columns. */
+  const startGroupDrag = (event: ReactPointerEvent): boolean => {
+    const state = useWorkspace.getState();
+    const boardNow = selectCurrentBoard(state);
+    if (!boardNow) return false;
+    const total = state.selectedCardIds.length + state.selectedColumnIds.length;
+    if (total <= 1) return false;
+    const cardSet = new Set(state.selectedCardIds);
+    const colSet = new Set(state.selectedColumnIds);
+    const zoom = (selectCamera(state) ?? DEFAULT_CAMERA).zoom || 1;
+    const startX = event.clientX;
+    const startY = event.clientY;
+    const cardItems = boardNow.freeCards
+      .filter((f) => cardSet.has(f.card.id))
+      .map((f) => ({
+        id: f.card.id,
+        origX: f.x,
+        origY: f.y,
+        el: worldRef.current?.querySelector<HTMLElement>(`.free-card[data-free-id="${f.card.id}"]`) ?? null,
+      }));
+    const colItems = boardNow.columns
+      .filter((c) => colSet.has(c.id))
+      .map((c) => ({
+        id: c.id,
+        origX: c.x,
+        origY: c.y,
+        el: worldRef.current?.querySelector<HTMLElement>(`.column[data-column-id="${c.id}"]`) ?? null,
+      }));
+    let dx = 0;
+    let dy = 0;
+    let moved = false;
+    const onMove = (ev: PointerEvent): void => {
+      dx = (ev.clientX - startX) / zoom;
+      dy = (ev.clientY - startY) / zoom;
+      if (!moved) {
+        if (Math.hypot(dx, dy) <= 4) return;
+        moved = true;
+        window.getSelection()?.removeAllRanges();
+        document.body.classList.add("is-dragging-card");
+        for (const item of cardItems) item.el?.classList.add("is-dragging");
+        for (const item of colItems) item.el?.classList.add("is-dragging");
+      }
+      ev.preventDefault();
+      for (const item of cardItems) if (item.el) item.el.style.transform = `translate(${dx}px, ${dy}px)`;
+      for (const item of colItems) if (item.el) item.el.style.transform = `translate(${dx}px, ${dy}px)`;
+      window.dispatchEvent(new Event("mila:layout"));
+    };
+    const finishGroup = (commit: boolean): void => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
+      document.body.classList.remove("is-dragging-card");
+      for (const item of cardItems) {
+        if (item.el) {
+          item.el.style.transform = "";
+          item.el.classList.remove("is-dragging");
+        }
+      }
+      for (const item of colItems) {
+        if (item.el) {
+          item.el.style.transform = "";
+          item.el.classList.remove("is-dragging");
+        }
+      }
+      if (moved && commit) {
+        useWorkspace.getState().moveBoardItems(
+          cardItems.map((item) => ({ id: item.id, x: item.origX + dx, y: item.origY + dy })),
+          colItems.map((item) => ({ id: item.id, x: item.origX + dx, y: item.origY + dy })),
+        );
+        window.requestAnimationFrame(() => window.dispatchEvent(new Event("mila:layout")));
+      }
+    };
+    const onUp = (): void => finishGroup(true);
+    const onCancel = (): void => finishGroup(false);
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onCancel);
+    return true;
+  };
+
+  /** Drag a translucent marquee box on blank canvas to multi-select free cards, folders & columns. */
+  const startMarquee = (event: ReactPointerEvent<HTMLDivElement>): void => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    event.preventDefault();
+    const cRect = canvas.getBoundingClientRect();
+    const startX = event.clientX;
+    const startY = event.clientY;
+    const additive = event.ctrlKey || event.metaKey || event.shiftKey;
+    const initialCards = additive ? [...useWorkspace.getState().selectedCardIds] : [];
+    const initialCols = additive ? [...useWorkspace.getState().selectedColumnIds] : [];
+    let moved = false;
+
+    canvas.focus({ preventScroll: true });
+
+    const hitItems = (
+      left: number,
+      top: number,
+      right: number,
+      bottom: number,
+    ): { cards: string[]; columns: string[] } => {
+      const cards: string[] = [];
+      const columns: string[] = [];
+      const cardNodes = canvas.querySelectorAll<HTMLElement>(".world > .free-card");
+      for (const el of cardNodes) {
+        const id = el.dataset.freeId;
+        if (!id) continue;
+        const target = el.classList.contains("free-folder")
+          ? el.querySelector<HTMLElement>(".folder-tile") ?? el
+          : el;
+        const r = target.getBoundingClientRect();
+        if (r.right >= left && r.left <= right && r.bottom >= top && r.top <= bottom) {
+          cards.push(id);
+        }
+      }
+      const colNodes = canvas.querySelectorAll<HTMLElement>(".world > .column");
+      for (const el of colNodes) {
+        const id = el.dataset.columnId;
+        if (!id) continue;
+        const r = el.getBoundingClientRect();
+        if (r.right >= left && r.left <= right && r.bottom >= top && r.top <= bottom) {
+          columns.push(id);
+        }
+      }
+      return { cards, columns };
+    };
+
+    const onMove = (ev: PointerEvent): void => {
+      const dx = ev.clientX - startX;
+      const dy = ev.clientY - startY;
+      if (!moved && Math.hypot(dx, dy) <= 4) return;
+      moved = true;
+      const left = Math.min(startX, ev.clientX);
+      const top = Math.min(startY, ev.clientY);
+      const right = Math.max(startX, ev.clientX);
+      const bottom = Math.max(startY, ev.clientY);
+      setMarqueeRect({
+        left: left - cRect.left,
+        top: top - cRect.top,
+        width: right - left,
+        height: bottom - top,
+      });
+      const hits = hitItems(left, top, right, bottom);
+      const mergedCards = additive ? Array.from(new Set([...initialCards, ...hits.cards])) : hits.cards;
+      const mergedCols = additive ? Array.from(new Set([...initialCols, ...hits.columns])) : hits.columns;
+      useWorkspace.getState().setMultiSelection(mergedCards, mergedCols);
+    };
+
+    const finish = (): void => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", finish);
+      window.removeEventListener("pointercancel", finish);
+      setMarqueeRect(null);
+      const st = useWorkspace.getState();
+      if (!moved) {
+        if (!additive) st.clearSelection();
+        if (st.editBase !== null) st.endEdit();
+      }
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", finish);
+    window.addEventListener("pointercancel", finish);
+  };
+
+  const isBlankTarget = (target: EventTarget): boolean => {
+    const el = target as HTMLElement | null;
+    if (!el) return false;
+    return !el.closest(".column, .free-card, button, input, textarea, .zoom-bar, .arrange-bar, .connectors-layer");
+  };
+
+  const onCanvasPointerDown = (event: ReactPointerEvent<HTMLDivElement>): void => {
+    const target = event.target as HTMLElement;
+    // Right-drag pans the canvas smoothly (short right-click still opens context menus).
+    if (event.button === 2) {
+      if (!target.closest("input, textarea, [contenteditable='true']")) startPan(event);
+      return;
+    }
+    // Middle mouse, Space + left drag, or explicit Hand/Pan mode + blank drag => pan canvas.
+    if (
+      event.button === 1 ||
+      (event.button === 0 && (spaceHeld || (useWorkspace.getState().panMode && isBlankTarget(target))))
+    ) {
+      startPan(event);
+      return;
+    }
+    // Default left-drag on blank canvas => instant Marquee Box Select for batch operations!
+    if (event.button === 0 && isBlankTarget(target)) {
+      startMarquee(event);
+      return;
+    }
+    // Edge dot pressed: drag out a new connection from either a card or a column.
+    const handleEl = target.closest<HTMLElement>(".connect-handle");
+    if (handleEl) {
+      const ownerEl = handleEl.parentElement;
+      const isCol = Boolean(ownerEl?.classList.contains("column"));
+      const ownerId = isCol ? ownerEl?.dataset.columnId : ownerEl?.dataset.cardId;
+      const side = handleEl.dataset.side as ConnectorSide | undefined;
+      if (ownerId && side) startConnect(event, ownerId, side, isCol ? "column" : "card");
+      return;
+    }
+    const cardEl = target.closest<HTMLElement>(".free-card, .column-card-slot");
+    const colEl = target.closest<HTMLElement>(".column");
+    const interactive = Boolean(target.closest("input, textarea, button, [contenteditable='true'], [contenteditable]"));
+    const st = useWorkspace.getState();
+    const totalMulti = st.selectedCardIds.length + st.selectedColumnIds.length;
+    if (cardEl) {
+      const cardId = cardEl.dataset.cardId;
+      if (cardId) {
+        if (colEl && cardEl.classList.contains("column-card-slot")) {
+          st.select({ kind: "card", id: cardId, columnId: colEl.dataset.columnId });
+          startColumnCardDrag(event, cardId);
+        } else if (!event.ctrlKey && !event.metaKey && !event.shiftKey) {
+          if (!(totalMulti > 1 && st.selectedCardIds.includes(cardId))) {
+            st.select({ kind: "card", id: cardId });
+          }
+        }
+      }
+      if (!interactive) canvasRef.current?.focus({ preventScroll: true });
+      return;
+    }
+    if (colEl) {
+      const colId = colEl.dataset.columnId;
+      if (colId && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+        if (!(totalMulti > 1 && st.selectedColumnIds.includes(colId))) {
+          st.select({ kind: "column", id: colId });
+        }
+      }
+      if (!interactive) canvasRef.current?.focus({ preventScroll: true });
+    }
+  };
+
+  const onCanvasDoubleClick = (event: ReactMouseEvent<HTMLDivElement>): void => {
+    if (event.defaultPrevented) return;
+    const target = event.target as HTMLElement | null;
+    if (!target) return;
+    if (target.closest(".column, .free-card, button, input, textarea, [contenteditable], .zoom-bar, .connectors-layer")) return;
+    const world = screenToWorld(event.clientX, event.clientY);
+    useWorkspace.getState().addFreeNoteAt(world.x, world.y);
+  };
+
+  /** Grab a free card directly (no handle). Small movements stay clicks, real movement drags. */
+  const startCardDrag = (event: ReactPointerEvent, cardId: string): void => {
+    if (event.button !== 0) return;
+    if (canvasRef.current?.classList.contains("space-pan")) return;
+    const target = event.target as HTMLElement;
+    if (target.closest("button, input, textarea, a, .image-wrap.is-empty, .image-wrap.is-broken, .link-cover.is-empty, .link-cover.is-broken")) return;
+    const state = useWorkspace.getState();
+    const boardNow = selectCurrentBoard(state);
+    if (!boardNow) return;
+    const free = boardNow.freeCards.find((f) => f.card.id === cardId);
+    if (!free) return;
+
+    // Ctrl / Shift + click toggles this free card/folder in multi-selection without dragging.
+    if (event.ctrlKey || event.metaKey || event.shiftKey) {
+      event.preventDefault();
+      event.stopPropagation();
+      state.toggleSelectFreeCard(cardId);
+      canvasRef.current?.focus({ preventScroll: true });
+      return;
+    }
+
+    // Multi-selection group drag: dragging any selected free card moves the whole group together.
+    if (state.selectedCardIds.length + state.selectedColumnIds.length > 1 && state.selectedCardIds.includes(cardId)) {
+      startGroupDrag(event);
+      return;
+    }
+
+    const zoom = (selectCamera(state) ?? DEFAULT_CAMERA).zoom || 1;
+    const startX = event.clientX;
+    const startY = event.clientY;
+
+    let cardEl = worldRef.current?.querySelector<HTMLElement>(`.free-card[data-free-id="${cardId}"]`) ?? null;
+    if (!cardEl) return;
+    state.select({ kind: "card", id: cardId });
+    const movingBox = measureFreeBox(free);
+    const otherBoxes: LayoutBox[] = [
+      ...boardNow.freeCards.filter((f) => f.card.id !== cardId).map((f) => measureFreeBox(f)),
+      ...boardNow.columns.map((c) => measureColumnBox(c)),
+    ];
+    const origX = free.x;
+    const origY = free.y;
+    let dx = 0;
+    let dy = 0;
+    let dropX = origX;
+    let dropY = origY;
+    let moved = false;
+    let lastX = startX;
+    let lastY = startY;
+    let dropTarget: DropTargetRef = { kind: "free" };
+    const indicator = createDropIndicator();
+    const onMove = (ev: PointerEvent): void => {
+      dx = (ev.clientX - startX) / zoom;
+      dy = (ev.clientY - startY) / zoom;
+      lastX = ev.clientX;
+      lastY = ev.clientY;
+      if (!moved) {
+        if (Math.hypot(dx, dy) <= 4) return;
+        moved = true;
+        const active = document.activeElement as HTMLElement | null;
+        if (active && cardEl && cardEl.contains(active) && active.isContentEditable) active.blur();
+        window.getSelection()?.removeAllRanges();
+        cardEl?.classList.add("is-dragging");
+        document.body.classList.add("is-dragging-card");
+        window.requestAnimationFrame(() => {
+          const fresh = worldRef.current?.querySelector<HTMLElement>(`.free-card[data-free-id="${cardId}"]`);
+          if (fresh) {
+            cardEl = fresh;
+            fresh.classList.add("is-dragging");
+            fresh.style.transform = `translate(${dropX - origX}px, ${dropY - origY}px)`;
+          }
+        });
+      }
+      ev.preventDefault();
+      if (cardEl) {
+        dropTarget = probeDrop(lastX, lastY, cardId);
+        indicator.show(dropTarget);
+        if (dropTarget.kind === "free" && !ev.altKey) {
+          const snap = snapFreeCardPosition(
+            { ...movingBox, x: origX + dx, y: origY + dy },
+            otherBoxes,
+          );
+          dropX = snap.x;
+          dropY = snap.y;
+          cardEl.classList.toggle("is-snap-align", snap.snappedX || snap.snappedY);
+          setAlignGuides(snap.guides);
+        } else {
+          dropX = origX + dx;
+          dropY = origY + dy;
+          cardEl.classList.remove("is-snap-align");
+          setAlignGuides([]);
+        }
+        cardEl.style.transform = `translate(${dropX - origX}px, ${dropY - origY}px)`;
+        window.dispatchEvent(new Event("mila:layout"));
+      }
+    };
+    const finish = (commit: boolean): void => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
+      indicator.clear();
+      setAlignGuides([]);
+      document.body.classList.remove("is-dragging-card");
+      if (cardEl) {
+        cardEl.style.transform = "";
+        cardEl.classList.remove("is-dragging", "is-snap-align");
+      }
+      if (!moved || !commit) return;
+      const ws = useWorkspace.getState();
+      if (dropTarget.kind === "column") {
+        ws.moveCardTo(cardId, { kind: "column", columnId: dropTarget.columnId, index: dropTarget.index });
+      } else {
+        ws.moveFreeCard(cardId, dropX, dropY);
+      }
+      window.requestAnimationFrame(() => window.dispatchEvent(new Event("mila:layout")));
+    };
+    const onUp = (): void => finish(true);
+    const onCancel = (): void => finish(false);
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onCancel);
+  };
+
+  /**
+   * Grab a card inside a column directly: drag up/down to reorder, into another column to move it,
+   * or out onto the canvas to turn it into a free card. A plain click still edits the text.
+   */
+  const startColumnCardDrag = (event: ReactPointerEvent, cardId: string): void => {
+    if (event.button !== 0) return;
+    if (canvasRef.current?.classList.contains("space-pan")) return;
+    const target = event.target as HTMLElement;
+    if (target.closest("button, input, textarea, a, .image-wrap.is-empty, .image-wrap.is-broken, .link-cover.is-empty, .link-cover.is-broken")) return;
+    const state0 = useWorkspace.getState();
+    const boardNow = selectCurrentBoard(state0);
+    const loc = boardNow ? findItemLocation(boardNow, cardId) : null;
+    if (!boardNow || !loc || !loc.column) return;
+    const slot = worldRef.current?.querySelector<HTMLElement>(`.column-card-slot[data-card-id="${cardId}"]`);
+    const cardEl = slot?.querySelector<HTMLElement>(":scope > .card");
+    if (!slot || !cardEl) return;
+    const rect = cardEl.getBoundingClientRect();
+    const grabOffsetX = event.clientX - rect.left;
+    const grabOffsetY = event.clientY - rect.top;
+    const startX = event.clientX;
+    const startY = event.clientY;
+    let lastX = startX;
+    let lastY = startY;
+    let moved = false;
+    let ghost: HTMLDivElement | null = null;
+    let dropTarget: DropTargetRef = { kind: "free" };
+    const indicator = createDropIndicator();
+
+    const cleanup = (): void => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
+      indicator.clear();
+      document.body.classList.remove("is-dragging-card");
+      ghost?.remove();
+      ghost = null;
+      slot.classList.remove("is-drag-source");
+    };
+
+    const onMove = (ev: PointerEvent): void => {
+      lastX = ev.clientX;
+      lastY = ev.clientY;
+      if (!moved) {
+        if (Math.hypot(lastX - startX, lastY - startY) <= 4) return;
+        moved = true;
+        const active = document.activeElement as HTMLElement | null;
+        if (active && slot.contains(active) && (active.isContentEditable || active.tagName === "INPUT")) active.blur();
+        window.getSelection()?.removeAllRanges();
+        document.body.classList.add("is-dragging-card");
+        ghost = document.createElement("div");
+        ghost.className = "drag-ghost";
+        ghost.style.left = `${rect.left}px`;
+        ghost.style.top = `${rect.top}px`;
+        ghost.style.width = `${rect.width}px`;
+        const clone = cardEl.cloneNode(true) as HTMLElement;
+        clone.querySelectorAll("[id]").forEach((node) => node.removeAttribute("id"));
+        clone.setAttribute("aria-hidden", "true");
+        ghost.appendChild(clone);
+        document.body.appendChild(ghost);
+        slot.classList.add("is-drag-source");
+      }
+      ev.preventDefault();
+      if (ghost) {
+        ghost.style.left = `${lastX - grabOffsetX}px`;
+        ghost.style.top = `${lastY - grabOffsetY}px`;
+      }
+      dropTarget = probeDrop(lastX, lastY, cardId);
+      indicator.show(dropTarget);
+    };
+
+    const finish = (commit: boolean): void => {
+      cleanup();
+      if (!moved || !commit) return;
+      const canvasRect = canvasRef.current?.getBoundingClientRect();
+      if (
+        canvasRect &&
+        (lastX < canvasRect.left || lastX > canvasRect.right || lastY < canvasRect.top || lastY > canvasRect.bottom)
+      ) {
+        return; // released outside the canvas: cancel
+      }
+      const ws = useWorkspace.getState();
+      if (dropTarget.kind === "column") {
+        ws.moveCardTo(cardId, { kind: "column", columnId: dropTarget.columnId, index: dropTarget.index });
+      } else {
+        // Pulled out of the column: place the new free card under the pointer, keeping the grab offset.
+        const world = screenToWorld(lastX - grabOffsetX, lastY - grabOffsetY);
+        ws.moveCardTo(cardId, { kind: "free", x: world.x, y: world.y });
+      }
+    };
+    const onUp = (): void => finish(true);
+    const onCancel = (): void => finish(false);
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onCancel);
+  };
+
+  const onCanvasContextMenu = (event: ReactMouseEvent<HTMLDivElement>): void => {
+    if (suppressContextRef.current) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    const target = event.target as HTMLElement;
+    if (target.closest(".zoom-bar, .connectors-layer")) return;
+    if (target.closest("input, textarea")) return; // keep native copy/paste menu inside URL fields
+    const state = useWorkspace.getState();
+    const boardNow = selectCurrentBoard(state);
+    if (!boardNow) return;
+    const cardWrap = target.closest<HTMLElement>(".free-card, .column-card-slot");
+    const colEl = target.closest<HTMLElement>(".column");
+    if (cardWrap) {
+      const cardId = cardWrap.dataset.cardId;
+      const card = cardId ? findCardInBoard(boardNow, cardId) : null;
+      if (card) {
+        event.preventDefault();
+        event.stopPropagation();
+        onCardMenu(event, card, colEl?.dataset.columnId);
+        return;
+      }
+    }
+    if (colEl?.dataset.columnId) {
+      const column = boardNow.columns.find((c) => c.id === colEl.dataset.columnId);
+      if (column) {
+        event.preventDefault();
+        event.stopPropagation();
+        onColumnMenu(event, column);
+      }
+    }
+  };
+
+  const zoomAtCenter = (nextZoom: number): void => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const state = useWorkspace.getState();
+    const c = selectCamera(state) ?? DEFAULT_CAMERA;
+    const px = canvas.clientWidth / 2;
+    const py = canvas.clientHeight / 2;
+    const zoom = clamp(nextZoom, 0.2, 2.5);
+    const wx = (px - c.x) / c.zoom;
+    const wy = (py - c.y) / c.zoom;
+    state.setCamera({ x: px - wx * zoom, y: py - wy * zoom, zoom });
+  };
+
+  if (!board) {
+    return <div className="stage canvas-stage" ref={stageRef} />;
+  }
+
+  const isEmpty = board.columns.length === 0 && board.freeCards.length === 0;
+  const selectedCardId = selection?.kind === "card" ? selection.id : undefined;
+  const multiCardSet = new Set(selectedCardIds);
+  const multiColSet = new Set(selectedColumnIds);
+  const multiCount = selectedCardIds.length + selectedColumnIds.length;
+
+  return (
+    <div className="stage canvas-stage" ref={stageRef}>
+      <div
+        ref={canvasRef}
+        className={`canvas${spaceHeld || panMode ? " space-pan" : ""}${isPanning ? " is-panning" : ""}${fileDragging ? " is-file-dragging" : ""}`}
+        tabIndex={0}
+        style={{
+          ["--grid-size" as string]: `${24 * cam.zoom}px`,
+          ["--grid-x" as string]: `${cam.x}px`,
+          ["--grid-y" as string]: `${cam.y}px`,
+        }}
+        onPointerDown={onCanvasPointerDown}
+        onDoubleClick={onCanvasDoubleClick}
+        onContextMenu={onCanvasContextMenu}
+        onDragStart={(event) => event.preventDefault()}
+      >
+        <ConnectorsLayer
+          board={board}
+          canvasRef={canvasRef}
+          zoom={cam.zoom}
+          selectedId={selection?.kind === "connector" ? selection.id : null}
+          onMenu={onConnectorMenu}
+          onRetargetStart={startRetarget}
+        />
+        <div
+          ref={worldRef}
+          className="world"
+          style={{ transform: `translate(${cam.x}px, ${cam.y}px) scale(${cam.zoom})` }}
+        >
+          {board.columns.map((column) => (
+            <ColumnView
+              key={column.id}
+              column={column}
+              selected={multiColSet.has(column.id) || (selection?.kind === "column" && selection.id === column.id)}
+              selectedCardId={selectedCardId}
+              onGroupDragStart={
+                multiCount > 1 && multiColSet.has(column.id) ? (ev) => startGroupDrag(ev) : undefined
+              }
+            />
+          ))}
+          {board.freeCards.map((free) => (
+            <FreeCardItem
+              key={free.card.id}
+              free={free}
+              selected={
+                multiCardSet.has(free.card.id) ||
+                (selection?.kind === "card" && selection.id === free.card.id && !selection.columnId)
+              }
+              onStartDrag={startCardDrag}
+            />
+          ))}
+          {alignGuides.length > 0 && (
+            <svg className="align-guides-layer" aria-hidden="true">
+              {alignGuides.map((g, idx) =>
+                g.axis === "x" ? (
+                  <line
+                    key={`x-${idx}`}
+                    className="align-guide-line"
+                    x1={g.pos}
+                    y1={g.from}
+                    x2={g.pos}
+                    y2={g.to}
+                    vectorEffect="non-scaling-stroke"
+                  />
+                ) : (
+                  <line
+                    key={`y-${idx}`}
+                    className="align-guide-line"
+                    x1={g.from}
+                    y1={g.pos}
+                    x2={g.to}
+                    y2={g.pos}
+                    vectorEffect="non-scaling-stroke"
+                  />
+                ),
+              )}
+            </svg>
+          )}
+        </div>
+        {/* Rubber-band preview while dragging a new connection; snaps into exact final connector state. */}
+        <svg ref={draftLayerRef} className="connector-draft-layer" aria-hidden="true">
+          <path ref={draftPathRef} className="connector-draft-path" />
+          <path ref={draftArrowRef} className="connector-draft-arrow" />
+          <circle ref={draftRingRef} className="connector-snap-ring" cx="-20" cy="-20" r="10" />
+          <circle ref={draftDotRef} className="connector-draft-dot" cx="-20" cy="-20" r="4.5" style={{ opacity: 0 }} />
+        </svg>
+      </div>
+
+      {marqueeRect && (
+        <div
+          className="marquee-box"
+          style={{
+            left: marqueeRect.left,
+            top: marqueeRect.top,
+            width: marqueeRect.width,
+            height: marqueeRect.height,
+          }}
+          aria-hidden="true"
+        />
+      )}
+
+      {multiCount >= 2 && openDocId === null && (
+        <div className="arrange-bar" role="toolbar" aria-label="布局编排">
+          <span className="arrange-count">已选 {multiCount} 项</span>
+          <span className="arrange-sep" />
+          <button type="button" className="arrange-btn" title="横向并排、顶部齐平并等间距排列" onClick={() => applyArrange("row")}>
+            <Columns2 size={14} />
+            <span>并排等距</span>
+          </button>
+          <button type="button" className="arrange-btn" title="纵向并列、左侧齐平并等间距排列" onClick={() => applyArrange("column")}>
+            <Rows2 size={14} />
+            <span>并列等距</span>
+          </button>
+          <button type="button" className="arrange-btn" title="自动多行多列整齐网格排列" onClick={() => applyArrange("grid")}>
+            <LayoutGrid size={14} />
+            <span>网格排列</span>
+          </button>
+          <span className="arrange-sep" />
+          <button
+            type="button"
+            className="arrange-btn icon-only"
+            disabled={multiCount < 3}
+            title={multiCount < 3 ? "水平等距分布（至少选中 3 项）" : "水平等距分布：保持两端位置，中间等间距"}
+            aria-label="水平等距分布"
+            onClick={() => applyArrange("distribute-h")}
+          >
+            <AlignHorizontalSpaceAround size={15} />
+          </button>
+          <button
+            type="button"
+            className="arrange-btn icon-only"
+            disabled={multiCount < 3}
+            title={multiCount < 3 ? "垂直等距分布（至少选中 3 项）" : "垂直等距分布：保持两端位置，中间等间距"}
+            aria-label="垂直等距分布"
+            onClick={() => applyArrange("distribute-v")}
+          >
+            <AlignVerticalSpaceAround size={15} />
+          </button>
+          <button
+            type="button"
+            className="arrange-btn icon-only"
+            title="顶部齐平对齐"
+            aria-label="顶部对齐"
+            onClick={() => applyArrange("align-top")}
+          >
+            <AlignStartHorizontal size={15} />
+          </button>
+          <button
+            type="button"
+            className="arrange-btn icon-only"
+            title="左侧齐平对齐"
+            aria-label="左对齐"
+            onClick={() => applyArrange("align-left")}
+          >
+            <AlignStartVertical size={15} />
+          </button>
+          <span className="arrange-sep" />
+          <div className="arrange-color-wrap">
+            <button
+              type="button"
+              className={`arrange-btn icon-only${batchColorOpen ? " is-active" : ""}`}
+              title="批量修改颜色"
+              aria-label="批量修改颜色"
+              aria-expanded={batchColorOpen}
+              onClick={() => setBatchColorOpen((v) => !v)}
+            >
+              <Palette size={15} />
+            </button>
+            {batchColorOpen && (
+              <div className="arrange-color-popover" role="menu" aria-label="批量配色">
+                {CARD_COLORS.map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    data-swatch-id={opt.id}
+                    className="swatch-btn"
+                    title={`全部设为：${opt.label}`}
+                    aria-label={opt.label}
+                    style={{ ["--swatch" as string]: opt.swatch }}
+                    onClick={() => {
+                      useWorkspace.getState().batchSetColor(opt.id as CardColor);
+                      setBatchColorOpen(false);
+                    }}
+                  />
+                ))}
+              </div>
+            )}
+          </div>
+          <button
+            type="button"
+            className="arrange-btn icon-only"
+            title="批量复制选中项（Ctrl+D）"
+            aria-label="批量复制"
+            onClick={() => useWorkspace.getState().batchDuplicate()}
+          >
+            <Copy size={14} />
+          </button>
+          <button
+            type="button"
+            className="arrange-btn icon-only danger"
+            title="批量删除选中项（Delete）"
+            aria-label="批量删除"
+            onClick={() => useWorkspace.getState().deleteSelection()}
+          >
+            <Trash2 size={14} />
+          </button>
+          <span className="arrange-sep" />
+          <button
+            type="button"
+            className="arrange-btn icon-only"
+            title="取消多选（Esc）"
+            aria-label="取消多选"
+            onClick={() => useWorkspace.getState().clearSelection()}
+          >
+            <X size={14} />
+          </button>
+        </div>
+      )}
+
+      {isEmpty && (
+        <div className="empty-hint" aria-hidden="true">
+          双击空白处新建便签，或从左侧把工具拖到画布上
+        </div>
+      )}
+
+      {fileDragging && (
+        <div className="file-drop-hint" role="status">
+          <ImagePlus size={16} />
+          <span>松开鼠标，把图片放到画布上</span>
+        </div>
+      )}
+
+      <div className="zoom-bar" role="group" aria-label="缩放与视图">
+        <button type="button" className="zoom-btn" title="缩小（Ctrl+滚轮）" aria-label="缩小" onClick={() => zoomAtCenter(cam.zoom / 1.15)}>
+          <Minus size={15} />
+        </button>
+        <button type="button" className="zoom-label" title="恢复到 100%" onClick={() => zoomAtCenter(1)}>
+          {Math.round(cam.zoom * 100)}%
+        </button>
+        <button type="button" className="zoom-btn" title="放大（Ctrl+滚轮）" aria-label="放大" onClick={() => zoomAtCenter(cam.zoom * 1.15)}>
+          <Plus size={15} />
+        </button>
+        <span className="zoom-sep" />
+        <button type="button" className="zoom-btn" title="适应画布：显示全部内容" aria-label="适应画布" onClick={fitToContent}>
+          <Maximize2 size={15} />
+        </button>
+      </div>
+    </div>
+  );
+}
+
+interface FreeCardItemProps {
+  free: FreeCard;
+  selected: boolean;
+  onStartDrag: (event: ReactPointerEvent, cardId: string) => void;
+}
+
+function FreeCardItem({ free, selected, onStartDrag }: FreeCardItemProps) {
+  const width = free.card.type === "folder" ? FOLDER_SIZE : free.width || 288;
+  return (
+    <div
+      className={`free-card free-${free.card.type}${selected ? " selected" : ""}`}
+      data-free-id={free.card.id}
+      data-card-id={free.card.id}
+      style={{ left: free.x, top: free.y, width }}
+      onPointerDown={(event) => onStartDrag(event, free.card.id)}
+    >
+      <CardView card={free.card} free />
+    </div>
+  );
+}
+
+export type { BoardNode };

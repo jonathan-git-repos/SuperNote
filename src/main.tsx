@@ -1,0 +1,26 @@
+import { StrictMode } from "react";
+import { createRoot } from "react-dom/client";
+import App from "./App";
+import "@fontsource-variable/inter/opsz.css";
+import "@fontsource-variable/inter/opsz-italic.css";
+import "@fontsource-variable/newsreader/opsz.css";
+import "@fontsource-variable/newsreader/opsz-italic.css";
+import "@fontsource-variable/jetbrains-mono";
+import "katex/dist/katex.min.css";
+import "@milkdown/crepe/theme/common/style.css";
+import "@milkdown/crepe/theme/frame.css";
+import "./styles.css";
+import "./theme-editorial.css";
+
+try {
+  const savedTheme = window.localStorage.getItem("mila:theme") === "dark" ? "dark" : "light";
+  document.documentElement.dataset.theme = savedTheme;
+} catch {
+  document.documentElement.dataset.theme = "light";
+}
+
+createRoot(document.getElementById("root") as HTMLElement).render(
+  <StrictMode>
+    <App />
+  </StrictMode>,
+);

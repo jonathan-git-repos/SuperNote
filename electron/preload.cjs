@@ -1,0 +1,64 @@
+const { contextBridge, ipcRenderer, webUtils } = require("electron");
+
+contextBridge.exposeInMainWorld("mila", {
+  workspace: {
+    load: () => ipcRenderer.invoke("workspace:load"),
+    rename: (name) => ipcRenderer.invoke("workspace:rename", name),
+    choose: () => ipcRenderer.invoke("workspace:choose"),
+    reveal: () => ipcRenderer.invoke("workspace:reveal"),
+  },
+  boards: {
+    create: (payload) => ipcRenderer.invoke("board:create", payload),
+    load: (id) => ipcRenderer.invoke("board:load", id),
+    save: (payload) => ipcRenderer.invoke("board:save", payload),
+    delete: (id) => ipcRenderer.invoke("board:delete", id),
+  },
+  assets: {
+    pickImage: () => ipcRenderer.invoke("asset:pickImage"),
+    importImage: (filePath) => ipcRenderer.invoke("asset:importImage", filePath),
+    importImageData: (dataUrl, name) => ipcRenderer.invoke("asset:importImageData", { dataUrl, name }),
+    read: (asset, fileUrl = false) => ipcRenderer.invoke("asset:read", { asset, fileUrl }),
+  },
+  files: {
+    // Resolve the real path of a File from an OS drop (webUtils is the supported Electron 32+ way).
+    getPath: (file) => {
+      try {
+        return webUtils.getPathForFile(file) || "";
+      } catch {
+        return "";
+      }
+    },
+  },
+  shell: {
+    openExternal: (url) => ipcRenderer.invoke("shell:openExternal", url),
+  },
+  app: {
+    info: () => ipcRenderer.invoke("app:info"),
+  },
+  window: {
+    minimize: () => ipcRenderer.invoke("window:minimize"),
+    toggleMaximize: () => ipcRenderer.invoke("window:toggleMaximize"),
+    isMaximized: () => ipcRenderer.invoke("window:isMaximized"),
+    getZoom: () => ipcRenderer.invoke("window:getZoom"),
+    setZoom: (factor) => ipcRenderer.invoke("window:setZoom", factor),
+    getTheme: () => ipcRenderer.invoke("window:getTheme"),
+    setTheme: (theme) => ipcRenderer.invoke("window:setTheme", theme),
+    close: () => ipcRenderer.invoke("window:close"),
+    closeNow: () => ipcRenderer.invoke("window:closeNow"),
+    onBeforeClose: (callback) => {
+      const listener = () => callback();
+      ipcRenderer.on("window:before-close", listener);
+      return () => ipcRenderer.removeListener("window:before-close", listener);
+    },
+    onMaximizedChange: (callback) => {
+      const listener = (_event, value) => callback(Boolean(value));
+      ipcRenderer.on("window:maximized", listener);
+      return () => ipcRenderer.removeListener("window:maximized", listener);
+    },
+    onZoomChange: (callback) => {
+      const listener = (_event, factor) => callback(Number(factor) || 1);
+      ipcRenderer.on("window:zoom-changed", listener);
+      return () => ipcRenderer.removeListener("window:zoom-changed", listener);
+    },
+  },
+});

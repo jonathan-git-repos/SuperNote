@@ -1,0 +1,102 @@
+import { useEffect } from "react";
+import { useWorkspace } from "./store/useWorkspace";
+import { TitleBar } from "./components/TitleBar";
+import { HomeView } from "./components/HomeView";
+import { BoardView } from "./components/BoardView";
+
+function BrandGlyph({ size = 28 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 28 28" fill="none" aria-hidden="true">
+      <g transform="rotate(45 14 14)">
+        <rect x="4.6" y="9.8" width="18.8" height="8.4" rx="4.2" stroke="currentColor" strokeWidth="2.1" opacity="0.62" />
+        <rect x="9.8" y="4.6" width="8.4" height="18.8" rx="4.2" stroke="currentColor" strokeWidth="2.2" />
+      </g>
+      <circle cx="14" cy="14" r="2.2" fill="#e0a458" />
+    </svg>
+  );
+}
+
+export default function App() {
+  const ready = useWorkspace((s) => s.ready);
+  const bootError = useWorkspace((s) => s.bootError);
+  const view = useWorkspace((s) => s.view);
+  const toast = useWorkspace((s) => s.toast);
+
+  useEffect(() => {
+    void useWorkspace.getState().init();
+    const onBeforeUnload = (): void => {
+      void useWorkspace.getState().flushSave();
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    // Native close (title bar button, Alt+F4, taskbar): flush the pending autosave before the window goes away.
+    // Never let the window navigate to a file dropped outside the canvas (title bar, home view, toolbar…).
+    const guardFileDrop = (event: DragEvent): void => {
+      if (event.dataTransfer && Array.from(event.dataTransfer.types || []).includes("Files")) event.preventDefault();
+    };
+    window.addEventListener("dragover", guardFileDrop);
+    window.addEventListener("drop", guardFileDrop);
+    const offBeforeClose = window.mila?.window.onBeforeClose(() => {
+      void useWorkspace
+        .getState()
+        .flushSave()
+        .catch(() => undefined)
+        .finally(() => {
+          void window.mila?.window.closeNow();
+        });
+    });
+    const offZoom = window.mila?.window.onZoomChange?.((factor) => {
+      const pct = Math.round(factor * 100);
+      useWorkspace.getState().showToast(pct === 100 ? "界面缩放已恢复 100%" : `界面缩放 ${pct}% · Ctrl+0 恢复默认`);
+      window.requestAnimationFrame(() => window.dispatchEvent(new Event("mila:layout")));
+    });
+    return () => {
+      window.removeEventListener("beforeunload", onBeforeUnload);
+      window.removeEventListener("dragover", guardFileDrop);
+      window.removeEventListener("drop", guardFileDrop);
+      offBeforeClose?.();
+      offZoom?.();
+    };
+  }, []);
+
+  if (!ready) {
+    return (
+      <div className="splash">
+        <div className="splash-mark">
+          <BrandGlyph size={28} />
+        </div>
+        <div className="splash-word">SuperNote</div>
+        <div className="splash-sub">正在打开你的工作空间…</div>
+      </div>
+    );
+  }
+
+  if (bootError) {
+    return (
+      <div className="splash">
+        <div className="splash-mark">
+          <BrandGlyph size={28} />
+        </div>
+        <div className="splash-word">SuperNote</div>
+        <div className="splash-error">
+          <strong>无法打开工作空间</strong>
+          <span>{bootError}</span>
+        </div>
+        <button type="button" className="btn primary" onClick={() => window.location.reload()}>
+          重试
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="app">
+      <TitleBar />
+      <div className="app-body">{view === "home" ? <HomeView /> : <BoardView />}</div>
+      {toast && (
+        <div key={toast.id} className="toast" role="status">
+          {toast.message}
+        </div>
+      )}
+    </div>
+  );
+}
