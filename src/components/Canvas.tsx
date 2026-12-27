@@ -7,6 +7,10 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import {
+  AlignCenterHorizontal,
+  AlignCenterVertical,
+  AlignEndHorizontal,
+  AlignEndVertical,
   AlignHorizontalSpaceAround,
   AlignStartHorizontal,
   AlignStartVertical,
@@ -26,7 +30,6 @@ import {
 import {
   CARD_COLORS,
   DEFAULT_CONNECTOR_STYLE,
-  DEFAULT_CONNECTOR_WIDTH,
   type BoardNode,
   type Camera,
   type Card,
@@ -38,7 +41,8 @@ import {
 } from "../types";
 import {
   clamp,
-  COLUMN_GAP,
+  COLUMN_WIDTH,
+  NOTE_WIDTH,
   currentBoard,
   findCardInBoard,
   findItemLocation,
@@ -47,7 +51,8 @@ import {
 } from "../lib/model";
 import {
   arrangeLayoutBoxes,
-  snapFreeCardPosition,
+  selectionBounds,
+  snapDrag,
   type ArrangeMode,
   type LayoutBox,
   type SnapGuide,
@@ -63,7 +68,8 @@ import {
   ConnectorsLayer,
   anchorForCard,
   connectorBoxElement,
-  connectorCurve,
+  connectorWidth,
+  layoutConnectors,
   connectorDash,
   draftCurve,
   facingSide,
@@ -73,13 +79,25 @@ import {
   type RectBox,
 } from "./Connectors";
 
+const alignActions = [
+  { mode: "align-left", label: "左对齐", icon: AlignStartVertical },
+  { mode: "align-center-x", label: "水平居中", icon: AlignCenterVertical },
+  { mode: "align-right", label: "右对齐", icon: AlignEndVertical },
+  { mode: "align-top", label: "顶部对齐", icon: AlignStartHorizontal },
+  { mode: "align-center-y", label: "垂直居中", icon: AlignCenterHorizontal },
+  { mode: "align-bottom", label: "底部对齐", icon: AlignEndHorizontal },
+] as const;
+
+export type ToolSnap = (type: Card["type"] | "column", x: number, y: number, bypass: boolean, preview: boolean) => Point;
+
 interface CanvasProps {
+  toolSnap: React.RefObject<ToolSnap | null>;
   onCardMenu: (event: ReactMouseEvent, card: Card, columnId?: string) => void;
   onColumnMenu: (event: ReactMouseEvent, column: Column) => void;
   onConnectorMenu: (event: ReactMouseEvent, connector: Connector) => void;
 }
 
-const DEFAULT_CAMERA: Camera = { x: 108, y: 56, zoom: 1 };
+export const DEFAULT_CAMERA: Camera = { x: 108, y: 56, zoom: 1 };
 const FALLBACK_WIDTH = 980;
 
 /* ------------------------------------------------------------------ */
@@ -244,9 +262,17 @@ function findConnectorSnap(
   return null;
 }
 
-export function Canvas({ onCardMenu, onColumnMenu, onConnectorMenu }: CanvasProps) {
+function draftGeometry(canvas: HTMLElement, draft: Connector, zoom: number) {
+  const links = selectCurrentBoard(useWorkspace.getState())?.connectors ?? [];
+  const neighbors = links.filter((c) => c.id !== draft.id &&
+    (c.from === draft.from || c.to === draft.from || c.from === draft.to || c.to === draft.to));
+  return layoutConnectors(canvas, [...neighbors, draft], zoom).find((g) => g.id === draft.id);
+}
+
+export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: CanvasProps) {
   const board = useWorkspace(selectCurrentBoard) as BoardNode | null;
   const camera = useWorkspace(selectCamera);
+  const background = useWorkspace((s) => s.canvasBackground);
   const pathIds = useWorkspace((s) => s.pathIds);
   const selection = useWorkspace((s) => s.selection);
   const selectedCardIds = useWorkspace((s) => s.selectedCardIds);
@@ -750,9 +776,11 @@ export function Canvas({ onCardMenu, onColumnMenu, onConnectorMenu }: CanvasProp
     if (!srcEl) return;
     const cRect = canvas.getBoundingClientRect();
     const anchor = anchorForCard(srcEl, side, cRect);
-    const previewDash = connectorDash(DEFAULT_CONNECTOR_STYLE, DEFAULT_CONNECTOR_WIDTH) ?? "none";
+    const previewWidth = connectorWidth(undefined, cam.zoom);
+    pathEl.style.strokeLinecap = "butt";
+    const previewDash = connectorDash(DEFAULT_CONNECTOR_STYLE, previewWidth) ?? "none";
     layerEl.style.setProperty("--draft-color", "var(--conn-default)");
-    layerEl.style.setProperty("--draft-width", `${DEFAULT_CONNECTOR_WIDTH}px`);
+    layerEl.style.setProperty("--draft-width", `${previewWidth}px`);
     layerEl.style.setProperty("--draft-dash", previewDash);
     const startX = event.clientX;
     const startY = event.clientY;
@@ -785,15 +813,10 @@ export function Canvas({ onCardMenu, onColumnMenu, onConnectorMenu }: CanvasProp
       const found = findConnectorSnap(canvas, cRect, px, py, endpointId, anchor.point);
       if (found) {
         snap = { cardId: found.cardId, side: found.side };
-        const curve = connectorCurve(
-          anchor.point,
-          anchor.normal,
-          found.anchor.point,
-          found.anchor.normal,
-          DEFAULT_CONNECTOR_WIDTH,
-          0,
-          cam.zoom || 1,
-        );
+        const curve = draftGeometry(canvas, {
+          id: "draft", from: endpointId, fromSide: side, to: found.cardId, toSide: found.side,
+        }, cam.zoom);
+        if (!curve) return;
         pathEl.setAttribute("d", curve.d);
         arrowEl.setAttribute("d", curve.arrow);
         dotEl.style.opacity = "0";
@@ -909,7 +932,8 @@ export function Canvas({ onCardMenu, onColumnMenu, onConnectorMenu }: CanvasProp
     const cRect = canvas.getBoundingClientRect();
     const fixedAnchor = anchorForCard(fixedCard, fixedSide, cRect);
     const connColor = connector.color ?? "var(--conn-default)";
-    const connWidth = connector.width ?? DEFAULT_CONNECTOR_WIDTH;
+    const connWidth = connectorWidth(connector.width, cam.zoom);
+    pathEl.style.strokeLinecap = (connector.lineStyle ?? DEFAULT_CONNECTOR_STYLE) === "dashed" ? "butt" : "round";
     const connDash = connectorDash(connector.lineStyle ?? DEFAULT_CONNECTOR_STYLE, connWidth) ?? "none";
     layerEl.style.setProperty("--draft-color", connColor);
     layerEl.style.setProperty("--draft-width", `${connWidth}px`);
@@ -952,17 +976,10 @@ export function Canvas({ onCardMenu, onColumnMenu, onConnectorMenu }: CanvasProp
       const found = findConnectorSnap(canvas, cRect, px, py, fixedCardId, fixedAnchor.point);
       if (found) {
         snap = { cardId: found.cardId, side: found.side };
-        const fromAnchor = end === "to" ? fixedAnchor : found.anchor;
-        const toAnchor = end === "to" ? found.anchor : fixedAnchor;
-        const curve = connectorCurve(
-          fromAnchor.point,
-          fromAnchor.normal,
-          toAnchor.point,
-          toAnchor.normal,
-          connWidth,
-          0,
-          cam.zoom || 1,
-        );
+        const curve = draftGeometry(canvas, end === "to"
+          ? { ...connector, to: found.cardId, toSide: found.side }
+          : { ...connector, from: found.cardId, fromSide: found.side }, cam.zoom);
+        if (!curve) return;
         pathEl.setAttribute("d", curve.d);
         arrowEl.setAttribute("d", curve.arrow);
         dotEl.style.opacity = "0";
@@ -1062,15 +1079,12 @@ export function Canvas({ onCardMenu, onColumnMenu, onConnectorMenu }: CanvasProp
 
   const measureFreeBox = useCallback((free: FreeCard): LayoutBox => {
     const el = worldRef.current?.querySelector<HTMLElement>(`.free-card[data-free-id="${free.card.id}"]`);
-    const width = el?.offsetWidth || (free.card.type === "folder" ? FOLDER_SIZE : free.width || 288);
-    const height = el?.offsetHeight || (free.card.type === "folder" ? 132 : 140);
+    const isFolder = free.card.type === "folder";
+    const width = el?.offsetWidth || free.width || 288;
+    const visibleWidth = isFolder ? el?.querySelector<HTMLElement>(".folder-tile")?.offsetWidth || 92 : width;
     return {
-      id: free.card.id,
-      x: free.x,
-      y: free.y,
-      width,
-      height,
-      isFolder: free.card.type === "folder",
+      id: free.card.id, x: free.x + (width - visibleWidth) / 2, y: free.y,
+      width: visibleWidth, height: el?.offsetHeight || (isFolder ? 132 : 140), isFolder,
     };
   }, []);
 
@@ -1086,6 +1100,31 @@ export function Canvas({ onCardMenu, onColumnMenu, onConnectorMenu }: CanvasProp
     };
   }, []);
 
+  // Toolbar tools have no mounted card yet. Resolve their known bounds at the
+  // same grab offset used for creation and use the live board as the snap target.
+  useEffect(() => {
+    let targets: LayoutBox[] | null = null;
+    toolSnap.current = (type, x, y, bypass, preview) => {
+      const current = selectCurrentBoard(useWorkspace.getState());
+      if (!current || bypass) {
+        targets = null;
+        setAlignGuides([]);
+        return { x, y };
+      }
+      targets ??= [...current.freeCards.map(measureFreeBox), ...current.columns.map(measureColumnBox)];
+      const isFolder = type === "folder";
+      const width = type === "column" ? COLUMN_WIDTH : isFolder ? 92 : NOTE_WIDTH;
+      const heights = { column: 126, note: 52, folder: 120, todo: 112, image: 220, link: 160, calendar: 310, doc: 168 };
+      const box = { id: "new", x: x - (type === "column" ? 28 : width / 2),
+        y: y - (type === "column" ? 20 : isFolder ? 50 : 46), width, height: heights[type], isFolder };
+      const snap = snapDrag(box, targets, cam.zoom, false);
+      setAlignGuides(preview ? snap.guides : []);
+      if (!preview) targets = null;
+      return { x: x + snap.x - box.x, y: y + snap.y - box.y };
+    };
+    return () => { toolSnap.current = null; };
+  }, [toolSnap, measureFreeBox, measureColumnBox, cam.zoom]);
+
   const applyArrange = useCallback(
     (mode: ArrangeMode): void => {
       const state = useWorkspace.getState();
@@ -1097,27 +1136,32 @@ export function Canvas({ onCardMenu, onColumnMenu, onConnectorMenu }: CanvasProp
       const selectedFree = boardNow.freeCards.filter((f) => cardSet.has(f.card.id));
       const selectedCols = boardNow.columns.filter((c) => colSet.has(c.id));
       const boxes: LayoutBox[] = [
-        ...selectedFree.map((f) => measureFreeBox(f)),
+        ...selectedFree.map((f) => {
+          const box = measureFreeBox(f);
+          // Reserve the full caption width in rows and grids.
+          return box.isFolder && !mode.startsWith("align-") ? { ...box, x: f.x, width: f.width } : box;
+        }),
         ...selectedCols.map((c) => measureColumnBox(c)),
       ];
       if (boxes.length < 2) return;
       const arranged = arrangeLayoutBoxes(boxes, mode);
+      const originalX = new Map(selectedFree.map((f) => [f.card.id, f.x]));
+      const inset = new Map(boxes.map((b) => [b.id, b.x - (originalX.get(b.id) ?? b.x)]));
       const cardUpdates: Array<{ id: string; x: number; y: number }> = [];
       const colUpdates: Array<{ id: string; x: number; y: number }> = [];
       for (const pos of arranged) {
         if (pos.id.startsWith("col:")) colUpdates.push({ id: pos.id.slice(4), x: pos.x, y: pos.y });
-        else cardUpdates.push(pos);
+        else cardUpdates.push({ ...pos, x: pos.x - (inset.get(pos.id) ?? 0) });
       }
-      const labels: Record<ArrangeMode, string> = {
+      const labels: Partial<Record<ArrangeMode, string>> = {
         row: "已并排等距排列",
         column: "已并列等距排列",
         grid: "已按网格整齐排列",
         "distribute-h": "已水平等距分布",
         "distribute-v": "已垂直等距分布",
-        "align-top": "已顶部齐平对齐",
-        "align-left": "已左侧齐平对齐",
       };
-      state.moveBoardItems(cardUpdates, colUpdates, `${labels[mode]}（${boxes.length} 项）`);
+      const label = labels[mode] ?? `已${alignActions.find((a) => a.mode === mode)?.label}`;
+      state.moveBoardItems(cardUpdates, colUpdates, `${label}（${boxes.length} 项）`);
       window.requestAnimationFrame(() => window.dispatchEvent(new Event("mila:layout")));
     },
     [measureFreeBox, measureColumnBox],
@@ -1137,14 +1181,18 @@ export function Canvas({ onCardMenu, onColumnMenu, onConnectorMenu }: CanvasProp
   }, [selectedCardIds.length, selectedColumnIds.length]);
 
   /** Unified group drag for any mix of multi-selected free cards, folders, and columns. */
-  const startGroupDrag = (event: ReactPointerEvent): boolean => {
+  const startGroupDrag = (event: ReactPointerEvent, columnId?: string): boolean => {
     const state = useWorkspace.getState();
     const boardNow = selectCurrentBoard(state);
     if (!boardNow) return false;
-    const total = state.selectedCardIds.length + state.selectedColumnIds.length;
-    if (total <= 1) return false;
-    const cardSet = new Set(state.selectedCardIds);
-    const colSet = new Set(state.selectedColumnIds);
+    const single = columnId && !(state.selectedColumnIds.includes(columnId) &&
+      state.selectedCardIds.length + state.selectedColumnIds.length > 1);
+    const cardSet = new Set(single ? [] : state.selectedCardIds);
+    const colSet = new Set(single ? [columnId] : state.selectedColumnIds);
+    const boxes = [...boardNow.freeCards.map(measureFreeBox), ...boardNow.columns.map(measureColumnBox)];
+    const moving = (b: LayoutBox) => b.id.startsWith("col:") ? colSet.has(b.id.slice(4)) : cardSet.has(b.id);
+    const bounds = selectionBounds(boxes.filter(moving));
+    const others = boxes.filter((b) => !moving(b));
     const zoom = (selectCamera(state) ?? DEFAULT_CAMERA).zoom || 1;
     const startX = event.clientX;
     const startY = event.clientY;
@@ -1175,10 +1223,16 @@ export function Canvas({ onCardMenu, onColumnMenu, onConnectorMenu }: CanvasProp
         moved = true;
         window.getSelection()?.removeAllRanges();
         document.body.classList.add("is-dragging-card");
+        const active = document.activeElement;
+        if (active instanceof HTMLElement && active.isContentEditable) active.blur();
         for (const item of cardItems) item.el?.classList.add("is-dragging");
         for (const item of colItems) item.el?.classList.add("is-dragging");
       }
       ev.preventDefault();
+      const snap = snapDrag({ ...bounds, x: bounds.x + dx, y: bounds.y + dy }, others, zoom, ev.altKey);
+      dx = snap.x - bounds.x;
+      dy = snap.y - bounds.y;
+      setAlignGuides(snap.guides);
       for (const item of cardItems) if (item.el) item.el.style.transform = `translate(${dx}px, ${dy}px)`;
       for (const item of colItems) if (item.el) item.el.style.transform = `translate(${dx}px, ${dy}px)`;
       window.dispatchEvent(new Event("mila:layout"));
@@ -1188,6 +1242,7 @@ export function Canvas({ onCardMenu, onColumnMenu, onConnectorMenu }: CanvasProp
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onCancel);
       document.body.classList.remove("is-dragging-card");
+      setAlignGuides([]);
       for (const item of cardItems) {
         if (item.el) {
           item.el.style.transform = "";
@@ -1454,11 +1509,8 @@ export function Canvas({ onCardMenu, onColumnMenu, onConnectorMenu }: CanvasProp
         dropTarget = probeDrop(lastX, lastY, cardId);
         indicator.show(dropTarget);
         if (dropTarget.kind === "free" && !ev.altKey) {
-          const snap = snapFreeCardPosition(
-            { ...movingBox, x: origX + dx, y: origY + dy },
-            otherBoxes,
-          );
-          dropX = snap.x;
+          const snap = snapDrag({ ...movingBox, x: movingBox.x + dx, y: movingBox.y + dy }, otherBoxes, zoom, false);
+          dropX = origX + snap.x - movingBox.x;
           dropY = snap.y;
           cardEl.classList.toggle("is-snap-align", snap.snappedX || snap.snappedY);
           setAlignGuides(snap.guides);
@@ -1515,6 +1567,11 @@ export function Canvas({ onCardMenu, onColumnMenu, onConnectorMenu }: CanvasProp
     const slot = worldRef.current?.querySelector<HTMLElement>(`.column-card-slot[data-card-id="${cardId}"]`);
     const cardEl = slot?.querySelector<HTMLElement>(":scope > .card");
     if (!slot || !cardEl) return;
+    const zoom = selectCamera(state0)?.zoom ?? 1;
+    const others = [...boardNow.freeCards.map(measureFreeBox), ...boardNow.columns.map(measureColumnBox)];
+    const folder = loc.card.type === "folder";
+    const freeWidth = folder ? FOLDER_SIZE : NOTE_WIDTH;
+    let placement: Point | null = null;
     const rect = cardEl.getBoundingClientRect();
     const grabOffsetX = event.clientX - rect.left;
     const grabOffsetY = event.clientY - rect.top;
@@ -1533,6 +1590,7 @@ export function Canvas({ onCardMenu, onColumnMenu, onConnectorMenu }: CanvasProp
       window.removeEventListener("pointercancel", onCancel);
       indicator.clear();
       document.body.classList.remove("is-dragging-card");
+      setAlignGuides([]);
       ghost?.remove();
       ghost = null;
       slot.classList.remove("is-drag-source");
@@ -1552,7 +1610,9 @@ export function Canvas({ onCardMenu, onColumnMenu, onConnectorMenu }: CanvasProp
         ghost.className = "drag-ghost";
         ghost.style.left = `${rect.left}px`;
         ghost.style.top = `${rect.top}px`;
-        ghost.style.width = `${rect.width}px`;
+        ghost.style.width = `${freeWidth}px`;
+        ghost.style.transformOrigin = "top left";
+        ghost.style.transform = `scale(${zoom})`;
         const clone = cardEl.cloneNode(true) as HTMLElement;
         clone.querySelectorAll("[id]").forEach((node) => node.removeAttribute("id"));
         clone.setAttribute("aria-hidden", "true");
@@ -1561,11 +1621,21 @@ export function Canvas({ onCardMenu, onColumnMenu, onConnectorMenu }: CanvasProp
         slot.classList.add("is-drag-source");
       }
       ev.preventDefault();
-      if (ghost) {
-        ghost.style.left = `${lastX - grabOffsetX}px`;
-        ghost.style.top = `${lastY - grabOffsetY}px`;
-      }
       dropTarget = probeDrop(lastX, lastY, cardId);
+      if (ghost) {
+        const left = lastX - grabOffsetX;
+        const top = lastY - grabOffsetY;
+        const world = screenToWorld(left, top);
+        const inset = folder ? (FOLDER_SIZE - 92) / 2 : 0;
+        const snap = snapDrag({
+          id: cardId, x: world.x + inset, y: world.y, width: freeWidth - inset * 2,
+          height: ghost.offsetHeight, isFolder: folder,
+        }, others, zoom, ev.altKey || dropTarget.kind === "column");
+        placement = { x: snap.x - inset, y: snap.y };
+        ghost.style.left = `${left + (placement.x - world.x) * zoom}px`;
+        ghost.style.top = `${top + (placement.y - world.y) * zoom}px`;
+        setAlignGuides(snap.guides);
+      }
       indicator.show(dropTarget);
     };
 
@@ -1584,7 +1654,7 @@ export function Canvas({ onCardMenu, onColumnMenu, onConnectorMenu }: CanvasProp
         ws.moveCardTo(cardId, { kind: "column", columnId: dropTarget.columnId, index: dropTarget.index });
       } else {
         // Pulled out of the column: place the new free card under the pointer, keeping the grab offset.
-        const world = screenToWorld(lastX - grabOffsetX, lastY - grabOffsetY);
+        const world = placement ?? screenToWorld(lastX - grabOffsetX, lastY - grabOffsetY);
         ws.moveCardTo(cardId, { kind: "free", x: world.x, y: world.y });
       }
     };
@@ -1657,10 +1727,11 @@ export function Canvas({ onCardMenu, onColumnMenu, onConnectorMenu }: CanvasProp
     <div className="stage canvas-stage" ref={stageRef}>
       <div
         ref={canvasRef}
+        data-background={background}
         className={`canvas${spaceHeld || panMode ? " space-pan" : ""}${isPanning ? " is-panning" : ""}${fileDragging ? " is-file-dragging" : ""}`}
         tabIndex={0}
         style={{
-          ["--grid-size" as string]: `${24 * cam.zoom}px`,
+          ["--grid-size" as string]: `${10 * cam.zoom * 2 ** -Math.round(Math.log2(cam.zoom))}px`,
           ["--grid-x" as string]: `${cam.x}px`,
           ["--grid-y" as string]: `${cam.y}px`,
         }}
@@ -1688,9 +1759,7 @@ export function Canvas({ onCardMenu, onColumnMenu, onConnectorMenu }: CanvasProp
               column={column}
               selected={multiColSet.has(column.id) || (selection?.kind === "column" && selection.id === column.id)}
               selectedCardId={selectedCardId}
-              onGroupDragStart={
-                multiCount > 1 && multiColSet.has(column.id) ? (ev) => startGroupDrag(ev) : undefined
-              }
+              onDragStart={(event) => startGroupDrag(event, column.id)}
             />
           ))}
           {board.freeCards.map((free) => (
@@ -1791,24 +1860,12 @@ export function Canvas({ onCardMenu, onColumnMenu, onConnectorMenu }: CanvasProp
           >
             <AlignVerticalSpaceAround size={15} />
           </button>
-          <button
-            type="button"
-            className="arrange-btn icon-only"
-            title="顶部齐平对齐"
-            aria-label="顶部对齐"
-            onClick={() => applyArrange("align-top")}
-          >
-            <AlignStartHorizontal size={15} />
-          </button>
-          <button
-            type="button"
-            className="arrange-btn icon-only"
-            title="左侧齐平对齐"
-            aria-label="左对齐"
-            onClick={() => applyArrange("align-left")}
-          >
-            <AlignStartVertical size={15} />
-          </button>
+          {alignActions.map(({ mode, label, icon: Icon }) => (
+            <button key={mode} type="button" className="arrange-btn icon-only"
+              title={label} aria-label={label} onClick={() => applyArrange(mode)}>
+              <Icon size={15} />
+            </button>
+          ))}
           <span className="arrange-sep" />
           <div className="arrange-color-wrap">
             <button

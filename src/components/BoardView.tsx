@@ -1,4 +1,4 @@
-import { useEffect, useState, type MouseEvent as ReactMouseEvent } from "react";
+import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import {
   ArrowLeftRight,
   Columns2,
@@ -26,7 +26,7 @@ import {
 } from "../types";
 import { findCardInBoard, findItemLocation, normalizeUrl } from "../lib/model";
 import { selectCurrentBoard, useWorkspace } from "../store/useWorkspace";
-import { Canvas } from "./Canvas";
+import { Canvas, type ToolSnap } from "./Canvas";
 import { DocPage } from "./DocPage";
 import { ConnectorStyleControls, ContextMenu, FolderIconDialog, RenameDialog, type MenuItemDef } from "./Overlays";
 import { Toolbar } from "./Toolbar";
@@ -39,6 +39,7 @@ type MenuState =
   | { kind: "connector"; x: number; y: number; connectorId: string };
 
 export function BoardView() {
+  const toolSnap = useRef<ToolSnap | null>(null);
   const board = useWorkspace(selectCurrentBoard);
   const openDocId = useWorkspace((s) => s.openDocId);
   const selectedCardIds = useWorkspace((s) => s.selectedCardIds);
@@ -239,8 +240,8 @@ export function BoardView() {
 
   return (
     <div className="board-view">
-      <Toolbar />
-      <Canvas onCardMenu={openCardMenu} onColumnMenu={openColumnMenu} onConnectorMenu={openConnectorMenu} />
+      <Toolbar toolSnap={toolSnap} />
+      <Canvas toolSnap={toolSnap} onCardMenu={openCardMenu} onColumnMenu={openColumnMenu} onConnectorMenu={openConnectorMenu} />
 
       {menu?.kind === "card" && menuCard && renderCardMenu(menuCard, menu.columnId)}
 

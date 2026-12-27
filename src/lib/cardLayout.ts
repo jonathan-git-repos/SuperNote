@@ -1,10 +1,6 @@
 import { COLUMN_GAP, round } from "./model";
 
-/**
- * Magnetic alignment (并排 / 并列吸附) and multi-item layout arrangement (等间距排列 / 对齐 / 网格)
- * for free folders and free cards on the canvas. All math is in board (world) coordinates.
- */
-
+/** Bounds of a movable card, folder tile or column, in board coordinates. */
 export interface LayoutBox {
   id: string;
   x: number;
@@ -12,6 +8,8 @@ export interface LayoutBox {
   width: number;
   height: number;
   isFolder?: boolean;
+  /** Extent to use for vertical centering when a selection includes icon captions. */
+  centerHeight?: number;
 }
 
 export interface SnapGuide {
@@ -44,12 +42,28 @@ export const FOLDER_GAP_Y = COLUMN_GAP;
 export const CARD_SNAP_ALIGN_TOL = 14;
 export const CARD_SNAP_GAP_TOL = 18;
 
-/**
- * Snap a dragged free card/folder magnetically to neighbours:
- * - Same row (并排): aligns top edges (and center-Y) + snaps side-by-side with a uniform gap.
- * - Same column (并列): aligns center-X / left edges + snaps above/below with a uniform gap.
- * Emits clean Figma-style smart alignment guide segments for visual feedback.
- */
+function centerHeight(box: LayoutBox) {
+  return box.centerHeight ?? (box.isFolder ? box.width : box.height);
+}
+
+function centerY(box: LayoutBox) {
+  return box.y + centerHeight(box) / 2;
+}
+
+export function selectionBounds(items: LayoutBox[]): LayoutBox {
+  if (items.length === 1) return items[0];
+  const x = Math.min(...items.map((b) => b.x));
+  const y = Math.min(...items.map((b) => b.y));
+  return {
+    id: "selection", x, y,
+    width: Math.max(...items.map((b) => b.x + b.width)) - x,
+    height: Math.max(...items.map((b) => b.y + b.height)) - y,
+    centerHeight: Math.max(...items.map((b) => b.y + centerHeight(b))) - y,
+  };
+}
+
+// Match like edges and centers independently per axis. Use actual rendered sizes
+// so a short note, a folder icon and a column use the same alignment guides.
 export function snapFreeCardPosition(
   moving: LayoutBox,
   others: LayoutBox[],
@@ -59,113 +73,53 @@ export function snapFreeCardPosition(
   const gapY = options.gapY ?? FOLDER_GAP_Y;
   const alignTol = options.alignTol ?? CARD_SNAP_ALIGN_TOL;
   const gapTol = options.gapTol ?? CARD_SNAP_GAP_TOL;
-
-  let snappedX = false;
-  let snappedY = false;
-  let outX = moving.x;
-  let outY = moving.y;
-  let bestDx = Infinity;
-  let bestDy = Infinity;
-  let xGuideTarget: { box: LayoutBox; pos: number } | null = null;
-  let yGuideTarget: { box: LayoutBox; pos: number } | null = null;
-
-  const movingCx = moving.x + moving.width / 2;
-
+  type Match = { shift: number; target: LayoutBox; pos: number };
+  const best: Partial<Record<"x" | "y", Match>> = {};
+  function offer(axis: "x" | "y", target: LayoutBox, own: number, pos: number, tolerance = alignTol) {
+    const shift = pos - own;
+    const old = best[axis];
+    if (Math.abs(shift) > tolerance || (old && Math.abs(shift) >= Math.abs(old.shift))) return;
+    best[axis] = { shift, target, pos };
+  }
   for (const o of others) {
     if (o.id === moving.id) continue;
-    const oCx = o.x + o.width / 2;
-
-    // 1) X alignment: center-X alignment (for same-width folders this equals left-edge alignment too).
-    const dxCenter = Math.abs(movingCx - oCx);
-    if (dxCenter <= alignTol && dxCenter < bestDx) {
-      bestDx = dxCenter;
-      outX = oCx - moving.width / 2;
-      snappedX = true;
-      xGuideTarget = { box: o, pos: oCx };
-    } else {
-      const dxLeft = Math.abs(moving.x - o.x);
-      if (dxLeft <= alignTol && dxLeft < bestDx) {
-        bestDx = dxLeft;
-        outX = o.x;
-        snappedX = true;
-        xGuideTarget = { box: o, pos: o.x };
-      }
+    offer("x", o, moving.x + moving.width / 2, o.x + o.width / 2);
+    offer("x", o, moving.x, o.x);
+    offer("x", o, moving.x + moving.width, o.x + o.width);
+    offer("y", o, moving.y, o.y);
+    offer("y", o, centerY(moving), centerY(o));
+    offer("y", o, moving.y + moving.height, o.y + o.height);
+    if (moving.y < o.y + o.height && moving.y + moving.height > o.y) {
+      offer("x", o, moving.x, o.x + o.width + gapX, gapTol);
+      offer("x", o, moving.x + moving.width, o.x - gapX, gapTol);
     }
-
-    // 2) Y alignment: top-edge alignment (keeps folder icon tiles dead-level in a horizontal row).
-    const dyTop = Math.abs(moving.y - o.y);
-    if (dyTop <= alignTol && dyTop < bestDy) {
-      bestDy = dyTop;
-      outY = o.y;
-      snappedY = true;
-      // For folders, draw the horizontal alignment guide through the center of the 92×92 icon tile.
-      const guideY = moving.isFolder && o.isFolder ? o.y + 46 : o.y;
-      yGuideTarget = { box: o, pos: guideY };
-    }
-
-    // 3) Side-by-side gap snapping (并排等距吸附) when roughly in the same horizontal band.
-    const sameRowBand =
-      Math.abs(moving.y - o.y) <= Math.max(moving.height, o.height) * 0.72;
-    if (sameRowBand) {
-      const rightSnap = o.x + o.width + gapX;
-      const dRight = Math.abs(moving.x - rightSnap);
-      if (dRight <= gapTol && dRight < bestDx) {
-        bestDx = dRight;
-        outX = rightSnap;
-        snappedX = true;
-        xGuideTarget = null; // gap snap rather than shared vertical axis
-      }
-      const leftSnap = o.x - gapX - moving.width;
-      const dLeft = Math.abs(moving.x - leftSnap);
-      if (dLeft <= gapTol && dLeft < bestDx) {
-        bestDx = dLeft;
-        outX = leftSnap;
-        snappedX = true;
-        xGuideTarget = null;
-      }
-    }
-
-    // 4) Stacked vertical gap snapping (并列等距吸附) when roughly in the same vertical column.
-    const sameColBand =
-      Math.abs(movingCx - oCx) <= Math.max(moving.width, o.width) * 0.72;
-    if (sameColBand) {
-      const belowSnap = o.y + o.height + gapY;
-      const dBelow = Math.abs(moving.y - belowSnap);
-      if (dBelow <= gapTol && dBelow < bestDy) {
-        bestDy = dBelow;
-        outY = belowSnap;
-        snappedY = true;
-        yGuideTarget = null;
-      }
-      const aboveSnap = o.y - gapY - moving.height;
-      const dAbove = Math.abs(moving.y - aboveSnap);
-      if (dAbove <= gapTol && dAbove < bestDy) {
-        bestDy = dAbove;
-        outY = aboveSnap;
-        snappedY = true;
-        yGuideTarget = null;
-      }
+    if (moving.x < o.x + o.width && moving.x + moving.width > o.x) {
+      offer("y", o, moving.y, o.y + o.height + gapY, gapTol);
+      offer("y", o, moving.y + moving.height, o.y - gapY, gapTol);
     }
   }
-
-  const finalX = round(outX);
-  const finalY = round(outY);
+  const x = round(moving.x + (best.x?.shift ?? 0));
+  const y = round(moving.y + (best.y?.shift ?? 0));
   const guides: SnapGuide[] = [];
-
-  if (xGuideTarget) {
-    const o = xGuideTarget.box;
-    const from = Math.min(finalY, o.y) - 16;
-    const to = Math.max(finalY + moving.height, o.y + o.height) + 16;
-    guides.push({ axis: "x", pos: round(xGuideTarget.pos), from: round(from), to: round(to) });
+  if (best.x) {
+    const { target, pos } = best.x;
+    guides.push({ axis: "x", pos: round(pos), from: Math.min(y, target.y) - 16,
+      to: Math.max(y + moving.height, target.y + target.height) + 16 });
   }
-  if (yGuideTarget) {
-    const o = yGuideTarget.box;
-    const from = Math.min(finalX, o.x) - 16;
-    const to = Math.max(finalX + moving.width, o.x + o.width) + 16;
-    guides.push({ axis: "y", pos: round(yGuideTarget.pos), from: round(from), to: round(to) });
+  if (best.y) {
+    const { target, pos } = best.y;
+    guides.push({ axis: "y", pos: round(pos), from: Math.min(x, target.x) - 16,
+      to: Math.max(x + moving.width, target.x + target.width) + 16 });
   }
+  return { x, y, snappedX: !!best.x, snappedY: !!best.y, guides };
+}
 
-  return { x: finalX, y: finalY, snappedX, snappedY, guides };
+export function snapDrag(moving: LayoutBox, others: LayoutBox[], zoom: number, bypass: boolean) {
+  if (bypass) return { x: moving.x, y: moving.y, snappedX: false, snappedY: false, guides: [] };
+  return snapFreeCardPosition(moving, others, {
+    alignTol: Math.min(26, 8 / zoom),
+    gapTol: Math.min(32, 10 / zoom),
+  });
 }
 
 export type ArrangeMode =
@@ -175,7 +129,11 @@ export type ArrangeMode =
   | "distribute-h"
   | "distribute-v"
   | "align-top"
-  | "align-left";
+  | "align-left"
+  | "align-right"
+  | "align-bottom"
+  | "align-center-x"
+  | "align-center-y";
 
 export interface ArrangedPos {
   id: string;
@@ -184,7 +142,7 @@ export interface ArrangedPos {
 }
 
 /**
- * Arrange a set of selected free cards/folders according to the requested layout mode.
+ * Arrange a set of selected objects according to the requested layout mode.
  * Returns updated world coordinates for each item.
  */
 export function arrangeLayoutBoxes(
@@ -207,6 +165,18 @@ export function arrangeLayoutBoxes(
   if (mode === "align-left") {
     const left = Math.min(...boxes.map((b) => b.x));
     return boxes.map((b) => ({ id: b.id, x: round(left), y: round(b.y) }));
+  }
+
+  if (mode.startsWith("align-")) {
+    const bounds = selectionBounds(boxes);
+    return boxes.map((b) => {
+      let { x, y } = b;
+      if (mode === "align-right") x = bounds.x + bounds.width - b.width;
+      if (mode === "align-bottom") y = bounds.y + bounds.height - b.height;
+      if (mode === "align-center-x") x = bounds.x + (bounds.width - b.width) / 2;
+      if (mode === "align-center-y") y += centerY(bounds) - centerY(b);
+      return { id: b.id, x: round(x), y: round(y) };
+    });
   }
 
   if (mode === "row") {

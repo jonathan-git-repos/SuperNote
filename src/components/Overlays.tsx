@@ -532,6 +532,7 @@ export function ContextMenu({
 export function SettingsDialog({ onClose }: { onClose: () => void }) {
   const info = useWorkspace((s) => s.info);
   const theme = useWorkspace((s) => s.theme);
+  const background = useWorkspace((s) => s.canvasBackground);
   const [choosingDir, setChoosingDir] = useState(false);
   const [zoomFactor, setZoomFactor] = useState<number>(1);
 
@@ -636,6 +637,25 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
                 <Moon size={14} />
                 <span>暗色</span>
               </button>
+            </div>
+          </div>
+        </section>
+
+        <section className="settings-section">
+          <div className="settings-row">
+            <div className="settings-row-info">
+              <div className="settings-label">画板背景</div>
+              <div className="settings-desc">应用到所有画板</div>
+            </div>
+            <div className="settings-segmented" role="group" aria-label="画板背景">
+              {(["solid", "dots"] as const).map((value) => (
+                <button key={value} type="button" aria-pressed={value === background}
+                  className={`settings-seg-btn${background === value ? " is-active" : ""}`}
+                  onClick={() => useWorkspace.getState().setCanvasBackground(value)}>
+                  <span aria-hidden="true" className={`bg-sample ${value}`} />
+                  {value === "solid" ? "纯色" : "暗点"}
+                </button>
+              ))}
             </div>
           </div>
         </section>

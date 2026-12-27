@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { Check, ExternalLink, FileText, Image as ImageIcon, ImagePlus, Link2, Plus, X } from "lucide-react";
 import type { Card, ConnectorSide, DocCard, FolderCard, ImageCard, LinkCard, NoteCard, TodoCard } from "../types";
-import { normalizeUrl, uid, urlDomain, FOLDER_SIZE } from "../lib/model";
+import { noteText, normalizeUrl, uid, urlDomain, FOLDER_SIZE } from "../lib/model";
 import { docExcerpt } from "../lib/markdown";
 import { selectFocusRequest, useWorkspace } from "../store/useWorkspace";
 import { CalendarCardView } from "./CalendarCard";
@@ -209,63 +209,34 @@ export function ConnectHandles() {
 }
 
 function NoteCardView({ card, columnId }: { card: NoteCard; columnId?: string }) {
-  const titleRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const focusRequest = useWorkspace(selectFocusRequest);
 
   useEffect(() => {
-    if (!focusRequest || focusRequest.cardId !== card.id) return;
-    if (focusRequest.field === "title" && titleRef.current) {
-      titleRef.current.focus();
-      placeCaretAtEnd(titleRef.current);
-      useWorkspace.getState().clearFocus();
-    } else if (focusRequest.field === "body" && bodyRef.current) {
-      bodyRef.current.focus();
-      placeCaretAtEnd(bodyRef.current);
-      useWorkspace.getState().clearFocus();
-    }
+    if (focusRequest?.cardId !== card.id || !bodyRef.current) return;
+    bodyRef.current.focus();
+    placeCaretAtEnd(bodyRef.current);
+    useWorkspace.getState().clearFocus();
   }, [focusRequest, card.id]);
 
   const st = useWorkspace.getState;
   return (
-    <>
-      <Editable
-        ref={titleRef}
-        className="card-title note-title"
-        value={card.title}
-        placeholder="便签标题"
-        singleLine
-        ariaLabel="便签标题"
-        onFocus={() => st().beginEdit()}
-        onBlur={() => st().endEdit()}
-        onCommit={(value) =>
-          st().updateCard(card.id, columnId, (c) => {
-            if (c.type === "note") c.title = value;
-          }, true)
-        }
-        onEnter={() => {
-          const body = bodyRef.current;
-          if (body) {
-            body.focus();
-            placeCaretAtEnd(body);
-          }
-        }}
-      />
-      <Editable
-        ref={bodyRef}
-        className="card-body note-body"
-        value={card.body}
-        placeholder="写点什么…"
-        ariaLabel="便签正文"
-        onFocus={() => st().beginEdit()}
-        onBlur={() => st().endEdit()}
-        onCommit={(value) =>
-          st().updateCard(card.id, columnId, (c) => {
-            if (c.type === "note") c.body = value;
-          }, true)
-        }
-      />
-    </>
+    <Editable
+      ref={bodyRef}
+      className="card-body note-body"
+      value={noteText(card)}
+      placeholder="写点什么…"
+      ariaLabel="便签正文"
+      onFocus={() => st().beginEdit()}
+      onBlur={() => st().endEdit()}
+      onCommit={(value) =>
+        st().updateCard(card.id, columnId, (c) => {
+          if (c.type !== "note") return;
+          c.title = "";
+          c.body = value;
+        }, true)
+      }
+    />
   );
 }
 

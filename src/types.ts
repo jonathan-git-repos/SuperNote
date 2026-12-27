@@ -135,7 +135,7 @@ export interface Connector {
   toSide?: ConnectorSide;
   /** Stroke color as a hex string; undefined = theme default (soft gray-white). */
   color?: string;
-  /** Stroke width in (world) pixels; undefined = default 1.8. */
+  /** Stroke width in (world) pixels; undefined = default 1.4. */
   width?: number;
   /** Solid, dashed or dotted; undefined = theme default (dashed). */
   lineStyle?: ConnectorLineStyle;
@@ -145,8 +145,8 @@ export interface Connector {
 }
 
 export const DEFAULT_CONNECTOR_COLOR = "#646c77";
-export const DEFAULT_CONNECTOR_WIDTH = 1.8;
-export const DEFAULT_CONNECTOR_STYLE: ConnectorLineStyle = "solid";
+export const DEFAULT_CONNECTOR_WIDTH = 1.4;
+export const DEFAULT_CONNECTOR_STYLE: ConnectorLineStyle = "dashed";
 
 export const CONNECTOR_COLOR_OPTIONS: ColorOption<string>[] = [
   { id: "default", label: "石板灰", swatch: DEFAULT_CONNECTOR_COLOR },

@@ -13,7 +13,7 @@ import {
   X,
 } from "lucide-react";
 import { selectCamera, useWorkspace, type ToolCardType } from "../store/useWorkspace";
-import { createDropIndicator, probeDrop } from "./Canvas";
+import { createDropIndicator, DEFAULT_CAMERA, probeDrop, type ToolSnap } from "./Canvas";
 import { SettingsDialog } from "./Overlays";
 
 type ToolId = ToolCardType | "column";
@@ -43,7 +43,7 @@ const TOOLS: Array<{ id: ToolId; label: string; title: string; ghost: string; ic
 
 const HINT = (label: string): string => `按住左侧的「${label}」拖到画布上松手，就能放到想放的位置`;
 
-export function Toolbar() {
+export function Toolbar({ toolSnap }: { toolSnap: React.RefObject<ToolSnap | null> }) {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [ghost, setGhost] = useState<{ type: ToolId; x: number; y: number } | null>(null);
@@ -82,11 +82,18 @@ export function Toolbar() {
       // Show where a card would land: ring + insertion line when hovering an expanded column.
       const under = document.elementFromPoint(lastX, lastY) as HTMLElement | null;
       const overCanvas = Boolean(under?.closest(".canvas")) && !under?.closest(".zoom-bar");
-      if (overCanvas && tool.id !== "column") indicator.show(probeDrop(lastX, lastY, null));
+      const target = overCanvas && tool.id !== "column" ? probeDrop(lastX, lastY, null) : null;
+      if (target) indicator.show(target);
       else indicator.clear();
+      const rect = under?.closest(".canvas")?.getBoundingClientRect();
+      const cam = selectCamera(useWorkspace.getState()) ?? DEFAULT_CAMERA;
+      if (rect && overCanvas && target?.kind !== "column") {
+        toolSnap.current?.(tool.id, (lastX - rect.left - cam.x) / cam.zoom, (lastY - rect.top - cam.y) / cam.zoom, ev.altKey, true);
+      } else toolSnap.current?.(tool.id, 0, 0, true, false);
     };
 
-    const finish = (commit: boolean): void => {
+    const finish = (commit: boolean, bypass = false): void => {
+      toolSnap.current?.(tool.id, 0, 0, true, false);
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onCancel);
@@ -107,12 +114,13 @@ export function Toolbar() {
       const under = document.elementFromPoint(lastX, lastY) as HTMLElement | null;
       if (!canvas || !under?.closest(".canvas") || under.closest(".zoom-bar")) return; // released outside the canvas: cancel
       const rect = canvas.getBoundingClientRect();
-      const cam = selectCamera(store) ?? { x: 64, y: 56, zoom: 1 };
+      const cam = selectCamera(store) ?? DEFAULT_CAMERA;
       const worldX = (lastX - rect.left - cam.x) / cam.zoom;
       const worldY = (lastY - rect.top - cam.y) / cam.zoom;
 
+      const point = toolSnap.current?.(tool.id, worldX, worldY, bypass, false) ?? { x: worldX, y: worldY };
       if (tool.id === "column") {
-        store.addColumnAt(worldX, worldY);
+        store.addColumnAt(point.x, point.y, true);
         return;
       }
       // Re-probe at the release point so the card lands in the column under the pointer (if any).
@@ -120,14 +128,14 @@ export function Toolbar() {
       if (target.kind === "column") {
         void useWorkspace.getState().addCardToColumn(target.columnId, tool.id as ToolCardType, target.index);
       } else {
-        void useWorkspace.getState().addFreeCardAt(tool.id as ToolCardType, worldX, worldY);
+        void useWorkspace.getState().addFreeCardAt(tool.id as ToolCardType, point.x, point.y);
       }
     };
 
     const onUp = (ev: PointerEvent): void => {
       lastX = ev.clientX;
       lastY = ev.clientY;
-      finish(true);
+      finish(true, ev.altKey);
     };
     const onCancel = (): void => finish(false);
     const onKey = (ev: KeyboardEvent): void => {

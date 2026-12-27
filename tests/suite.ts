@@ -30,6 +30,7 @@ import {
   formatSummary,
   NOTE_WIDTH,
   normalizeBoardDoc,
+  noteText,
   normalizeUrl,
   resolveChain,
   urlDomain,
@@ -37,7 +38,7 @@ import {
 import { dayKey, monthGrid, shiftDay } from "../src/lib/calendar";
 import { buildBlankBoard } from "../src/lib/templates";
 import { snapColumnPosition } from "../src/lib/columnSnap";
-import { arrangeLayoutBoxes, FOLDER_GAP_X, FOLDER_GAP_Y, snapFreeCardPosition } from "../src/lib/cardLayout";
+import { arrangeLayoutBoxes, FOLDER_GAP_X, FOLDER_GAP_Y, selectionBounds, snapDrag, snapFreeCardPosition } from "../src/lib/cardLayout";
 import { assetMarkdown, docExcerpt, estimateReadMinutes, extractDocAssets, extractDocHeadings, renderMarkdown } from "../src/lib/markdown";
 import { createRequire } from "node:module";
 import fsNode from "node:fs";
@@ -308,6 +309,12 @@ test("formatSummary describes empty, free and column boards", () => {
 /* Store tests                                                         */
 /* ------------------------------------------------------------------ */
 
+test("plain notes keep legacy title and body without extra blank lines", () => {
+  eq(noteText(createNote("原有标题", "第一行\n第二行")), "原有标题\n第一行\n第二行");
+  eq(noteText(createNote("", "正文")), "正文");
+  eq(noteText(createNote("仅标题")), "仅标题");
+});
+
 test("addFreeNoteAt creates a neutral note at the pointer, focuses it, and undo/redo work", async () => {
   await resetWithBoard();
   state().addFreeNoteAt(150.24, 99.96);
@@ -316,7 +323,7 @@ test("addFreeNoteAt creates a neutral note at the pointer, focuses it, and undo/
   eq(free.card.color, "white");
   eq([free.x, free.y], [124.2, 80]);
   eq(state().focusRequest?.cardId, free.card.id);
-  eq(state().focusRequest?.field, "title");
+  eq(state().focusRequest?.field, "body");
   eq(state().selection, { kind: "card", id: free.card.id });
   eq(state().history.past.length, 1);
   state().undo();
@@ -701,7 +708,7 @@ test("addCardToColumn supports every card type and focuses the right field", asy
   state().addColumnAtEnd();
   const colId = board().columns[0].id;
   await state().addCardToColumn(colId, "note");
-  eq(state().focusRequest?.field, "title");
+  eq(state().focusRequest?.field, "body");
   state().clearFocus();
   await state().addCardToColumn(colId, "link");
   eq(state().focusRequest?.field, "url");
@@ -1146,7 +1153,7 @@ test("addFreeCardAt drops tool cards centred on a world point", async () => {
   let free = board().freeCards[0];
   eq([free.x, free.y, free.width], [256, 254, NOTE_WIDTH]);
   eq(free.card.color, "white");
-  eq(state().focusRequest?.field, "title");
+  eq(state().focusRequest?.field, "body");
   eq(state().selection, { kind: "card", id: free.card.id });
   state().clearFocus();
 
@@ -1218,7 +1225,7 @@ test("addCardToColumn with an index inserts at that slot (clamped to the list)",
   await state().addCardToColumn(colId, "note", 2);
   eq(board().columns[0].cards.map((c) => c.type), ["folder", "note", "note", "todo", "link"]);
   eq(state().selection, { kind: "card", id: board().columns[0].cards[2].id, columnId: colId });
-  eq(state().focusRequest?.field, "title");
+  eq(state().focusRequest?.field, "body");
 
   await state().addCardToColumn(colId, "todo", 99);
   eq(board().columns[0].cards[board().columns[0].cards.length - 1].type, "todo");
@@ -2368,6 +2375,41 @@ test("columns support connectors to cards and other columns (add, retarget, dupl
   state().undo();
   eq(board().columns.length, 2);
   eq((board().connectors ?? []).length, 2);
+});
+
+test("mixed objects snap at edges, centers and selection bounds unless Alt is held", () => {
+  const column = { id: "col:a", x: 10, y: 20, width: 300, height: 200 };
+  const note = { id: "note", x: 208, y: 166, width: 100, height: 50 };
+  const snapped = snapDrag(note, [column], 1, false);
+  eq([snapped.x, snapped.y, snapped.guides.length], [210, 170, 2]);
+  const inverse = snapDrag(column, [note], 1, false);
+  eq([inverse.x, inverse.y], [8, 16]);
+  const free = snapDrag(column, [note], 1, true);
+  eq([free.x, free.y, free.guides.length], [10, 20, 0]);
+  const folder = { id: "folder", x: 113, y: 79, width: 92, height: 132, isFolder: true };
+  const centered = snapDrag(folder, [column], 1, false);
+  eq([centered.x, centered.y], [114, 74]);
+  const bounds = selectionBounds([folder, note]);
+  eq([bounds.x, bounds.y, bounds.width, bounds.height], [113, 79, 195, 137]);
+  const aligned = arrangeLayoutBoxes([folder, note], "align-center-y");
+  eq(aligned[0].y + 46, aligned[1].y + 25);
+  const again = arrangeLayoutBoxes([{ ...folder, ...aligned[0] }, { ...note, ...aligned[1] }], "align-center-y");
+  eq(again, aligned);
+});
+
+test("diagonal and straight arrows to the same side have separate tips", async () => {
+  const { anchorOnRect, spreadEndpoints } = await import("../src/components/Connectors");
+  const tile = { left: 300, top: 300, width: 100, height: 100 };
+  const links = [0, 300, 600].map((top, i) => ({
+    connector: { id: "line" + i, from: "tile" + i, to: "center" },
+    a: anchorOnRect({ ...tile, left: 0, top }, i === 1 ? "right" : i === 0 ? "bottom" : "top"),
+    b: anchorOnRect(tile, "left"),
+    width: 1.4,
+  }));
+  spreadEndpoints(links);
+  eq(links[1].b.point.y, 350);
+  assert(links[0].b.point.y < 340 && links[2].b.point.y > 360, "tips must clear the straight line");
+  assert(links[0].b.normal.y < 0 && links[2].b.normal.y > 0, "curves enter at opposite angles");
 });
 
 test("same-side nested arch connectors strictly wrap shorter inner arches without crossing", async () => {

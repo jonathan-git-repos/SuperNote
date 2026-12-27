@@ -84,6 +84,8 @@ interface StoreState {
   /** When false (default), left-dragging blank canvas draws a box selection; when true, left-dragging pans. */
   panMode: boolean;
   theme: ThemeMode;
+  canvasBackground: "solid" | "dots";
+  setCanvasBackground: (value: "solid" | "dots") => void;
   saveStatus: SaveStatus;
   editBase: BoardNode | null;
   focusRequest: FocusRequest | null;
@@ -144,7 +146,7 @@ interface StoreState {
   /** Add a card to a column; `index` is the slot (before the card currently at that index), omitted = append. */
   addCardToColumn: (columnId: string, type: ToolCardType, index?: number, presetAsset?: string) => Promise<void>;
   /** Create a column with its top-left corner near a world point (toolbar drag & drop). */
-  addColumnAt: (worldX: number, worldY: number) => void;
+  addColumnAt: (worldX: number, worldY: number, positioned?: boolean) => void;
   addColumnAtEnd: () => void;
   addTodoItem: (cardId: string, columnId: string | undefined, afterItemId?: string) => void;
   moveFreeCard: (cardId: string, x: number, y: number) => void;
@@ -258,7 +260,7 @@ async function buildToolCard(
 ): Promise<{ card: Card; focusField: FocusRequest["field"] | null } | null> {
   switch (type) {
     case "note":
-      return { card: createNote("", "", "white"), focusField: "title" };
+      return { card: createNote("", "", "white"), focusField: "body" };
     case "calendar":
       return { card: createCalendar(), focusField: null };
     case "todo":
@@ -346,6 +348,15 @@ export const useWorkspace = create<StoreState>((set, get) => ({
   selectedColumnIds: [],
   panMode: false,
   theme: readInitialTheme(),
+  canvasBackground: (() => {
+    try { return window.localStorage?.getItem("supernote:background") === "solid" ? "solid" : "dots"; }
+    catch { return "dots"; }
+  })(),
+  setCanvasBackground: (canvasBackground) => {
+    set({ canvasBackground });
+    try { window.localStorage?.setItem("supernote:background", canvasBackground); }
+    catch { get().showToast("当前已切换背景，无法保存偏好设置"); }
+  },
   saveStatus: "saved",
   editBase: null,
   focusRequest: null,
@@ -833,7 +844,7 @@ export const useWorkspace = create<StoreState>((set, get) => ({
       board.freeCards.push(free);
     });
     set({ selection: { kind: "card", id: card.id } });
-    state.requestFocus(card.id, "title");
+    state.requestFocus(card.id, "body");
   },
 
   addAtCenter: async (type) => {
@@ -855,7 +866,7 @@ export const useWorkspace = create<StoreState>((set, get) => ({
     if (!built) return;
     const { card, focusField } = built;
     const width = type === "folder" ? FOLDER_SIZE : NOTE_WIDTH;
-    const heightGuess = type === "calendar" ? 310 : type === "note" ? 130 : type === "folder" ? FOLDER_SIZE : type === "image" ? 260 : type === "doc" ? 190 : 160;
+    const heightGuess = type === "calendar" ? 310 : type === "note" ? 52 : type === "folder" ? FOLDER_SIZE : type === "image" ? 260 : type === "doc" ? 190 : 160;
 
     const x = round(centerX - width / 2 + cascade);
     const y = round(centerY - heightGuess / 2 + cascade);
@@ -909,12 +920,12 @@ export const useWorkspace = create<StoreState>((set, get) => ({
     if (type === "doc") state.showToast("已新建笔记 · 双击卡片打开笔记页面（Markdown / 图片 / 公式）");
   },
 
-  addColumnAt: (worldX, worldY) => {
+  addColumnAt: (worldX, worldY, positioned) => {
     const state = get();
     if (!state.doc) return;
     const board = currentBoard(state.doc.root, state.pathIds);
     // Dropping a new column near an existing one snaps it flush beside it with the same small gap.
-    const snap = snapColumnPosition(
+    const snap = positioned ? { x: round(worldX - 28), y: round(worldY - 20) } : snapColumnPosition(
       { id: "new-column", x: round(worldX - 28), y: round(worldY - 20), width: COLUMN_WIDTH },
       board.columns.map((c) => ({ id: c.id, x: c.x, y: c.y, width: c.width })),
     );

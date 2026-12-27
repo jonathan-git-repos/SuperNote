@@ -33,6 +33,11 @@ export function createNote(title = "", body = "", color: CardColor = "white"): N
   return { id: uid("note"), type: "note", color, title, body };
 }
 
+// Preserve legacy titles as the first line, without rewriting untouched notes.
+export function noteText(card: NoteCard): string {
+  return [card.title, card.body].filter(Boolean).join("\n");
+}
+
 export function createCalendar(): CalendarCard {
   return { id: uid("calendar"), type: "calendar", title: "工作日历", color: "white", plans: {} };
 }
@@ -320,7 +325,7 @@ export function normalizeConnectors(list: Connector[] | undefined): Connector[] 
     .map((c) => {
       const next: Connector = { ...c, fromSide: c.fromSide ?? "right", toSide: c.toSide ?? "left" };
       // Older links used an optional `dashed` flag; fold it into the richer style fields.
-      if (!next.lineStyle && next.dashed) next.lineStyle = "dashed";
+      if (!next.lineStyle && typeof next.dashed === "boolean") next.lineStyle = next.dashed ? "dashed" : "solid";
       if (next.width !== undefined && (!Number.isFinite(next.width) || next.width <= 0)) delete next.width;
       else if (next.width !== undefined) next.width = clamp(next.width, 1, 8);
       return next;
