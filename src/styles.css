@@ -1942,7 +1942,7 @@ body.is-dragging-card * {
 }
 
 .free-card.is-dragging > .card {
-  transform: rotate(1.3deg) scale(1.015);
+  transform: scale(1.015);
   box-shadow: 0 26px 52px -20px rgba(36, 30, 18, 0.42), 0 6px 16px rgba(36, 30, 18, 0.1);
   transition: none;
 }
@@ -1960,8 +1960,6 @@ body.is-dragging-card * {
   position: fixed;
   z-index: 4000;
   pointer-events: none;
-  transform: rotate(1.4deg);
-  transform-origin: 50% 30%;
 }
 
 .drag-ghost > .card {
