@@ -321,7 +321,7 @@ export function hasConnectableEndpoint(board: BoardNode, id: string): boolean {
 export function normalizeConnectors(list: Connector[] | undefined): Connector[] {
   if (!Array.isArray(list)) return [];
   return list
-    .filter((c) => c && typeof c.id === "string" && typeof c.from === "string" && typeof c.to === "string" && c.from !== c.to)
+    .filter((c) => c && typeof c.id === "string" && typeof c.from === "string" && typeof c.to === "string" && (c.from !== c.to || (!c.from && c.fromPoint && c.toPoint)))
     .map((c) => {
       const next: Connector = { ...c, fromSide: c.fromSide ?? "right", toSide: c.toSide ?? "left" };
       // Older links used an optional `dashed` flag; fold it into the richer style fields.

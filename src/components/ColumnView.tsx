@@ -3,7 +3,7 @@ import { Minus, Plus } from "lucide-react";
 import type { Card, Column, ColumnTone } from "../types";
 import { useItemResize } from "./useItemResize";
 import { useWorkspace } from "../store/useWorkspace";
-import { CardView, ConnectHandles } from "./Cards";
+import { CardView } from "./Cards";
 import { Editable } from "./Editable";
 
 interface ColumnViewProps {
@@ -42,7 +42,7 @@ export function ColumnView({ column, selected, selectedCardId, onDragStart }: Co
       {...resize.attributes}
       aria-label={`分组：${column.title}`}
     >
-      <ConnectHandles />
+
       <header className="column-header" onPointerDown={onHeaderPointerDown} title="按住拖动分组；右键设置分组">
         <span className="col-dot" />
         <div className="col-heading">

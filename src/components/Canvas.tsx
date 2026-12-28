@@ -272,6 +272,7 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
   const selection = useWorkspace((s) => s.selection);
   const selectedCardIds = useWorkspace((s) => s.selectedCardIds);
   const selectedColumnIds = useWorkspace((s) => s.selectedColumnIds);
+  const selectedConnectorIds = useWorkspace((s) => s.selectedConnectorIds);
   const panMode = useWorkspace((s) => s.panMode);
   const openDocId = useWorkspace((s) => s.openDocId);
   const stageRef = useRef<HTMLDivElement>(null);
@@ -610,11 +611,12 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
       }
       if (mod && event.key.toLowerCase() === "a") {
         const boardNow = currentBoard(state.doc.root, state.pathIds);
-        if (boardNow.freeCards.length > 0 || boardNow.columns.length > 0) {
+        if (boardNow.freeCards.length > 0 || boardNow.columns.length > 0 || (boardNow.connectors?.length ?? 0) > 0) {
           event.preventDefault();
           state.setMultiSelection(
             boardNow.freeCards.map((f) => f.card.id),
             boardNow.columns.map((c) => c.id),
+            (boardNow.connectors ?? []).map((c) => c.id),
           );
         }
         return;
@@ -627,7 +629,7 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
         return;
       }
       if (mod || event.altKey) return;
-      const totalSelected = state.selectedCardIds.length + state.selectedColumnIds.length;
+      const totalSelected = state.selectedCardIds.length + state.selectedColumnIds.length + state.selectedConnectorIds.length;
       if (event.key === "Delete" || event.key === "Backspace") {
         if (totalSelected > 0 || state.selection) {
           event.preventDefault();
@@ -913,172 +915,62 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
    */
   const startRetarget = (event: ReactPointerEvent, connectorId: string, end: "from" | "to"): void => {
     if (event.button !== 0) return;
-    const canvas = canvasRef.current;
-    const pathEl = draftPathRef.current;
-    const arrowEl = draftArrowRef.current;
-    const dotEl = draftDotRef.current;
-    const ringEl = draftRingRef.current;
-    const layerEl = draftLayerRef.current;
-    if (!canvas || !pathEl || !arrowEl || !dotEl || !ringEl || !layerEl) return;
-    const workspace = useWorkspace.getState();
-    const boardNow = selectCurrentBoard(workspace);
-    if (!boardNow) return;
-    const connector = (boardNow.connectors ?? []).find((c) => c.id === connectorId);
+    const canvas = canvasRef.current, path = draftPathRef.current, arrow = draftArrowRef.current;
+    if (!canvas || !path || !arrow) return;
+    const connector = selectCurrentBoard(useWorkspace.getState())?.connectors?.find((c) => c.id === connectorId);
     if (!connector) return;
-    const fixedCardId = end === "to" ? connector.from : connector.to;
-    const fixedSide: ConnectorSide = end === "to" ? connector.fromSide ?? "right" : connector.toSide ?? "left";
-    const fixedCard = findEndpointElement(canvas, fixedCardId);
-    if (!fixedCard) return;
-
-    event.preventDefault();
-    event.stopPropagation();
-    const cRect = canvas.getBoundingClientRect();
-    const fixedAnchor = anchorForCard(fixedCard, fixedSide, cRect);
-    const connColor = connector.color ?? "var(--conn-default)";
-    const connWidth = connectorWidth(connector.width, cam.zoom);
-    pathEl.style.strokeLinecap = (connector.lineStyle ?? DEFAULT_CONNECTOR_STYLE) === "dashed" ? "butt" : "round";
-    const connDash = connectorDash(connector.lineStyle ?? DEFAULT_CONNECTOR_STYLE, connWidth) ?? "none";
-    layerEl.style.setProperty("--draft-color", connColor);
-    layerEl.style.setProperty("--draft-width", `${connWidth}px`);
-    layerEl.style.setProperty("--draft-dash", connDash);
-    workspace.select({ kind: "connector", id: connectorId });
-
-    // Dim the original line while its loose end follows the pointer.
-    const groupEl = canvas.querySelector<SVGElement>(`.connector-group[data-connector-id="${connectorId}"]`);
-    const previousOpacity = groupEl ? groupEl.style.opacity : "";
-    if (groupEl) groupEl.style.opacity = "0.12";
-    document.body.classList.add("is-retargeting");
-    const startX = event.clientX;
-    const startY = event.clientY;
+    event.preventDefault(); event.stopPropagation();
+    useWorkspace.getState().select({ kind: "connector", id: connectorId });
+    const rect = canvas.getBoundingClientRect();
+    const fixedId = end === "from" ? connector.to : connector.from;
+    const group = canvas.querySelector<SVGElement>(`.connector-group[data-connector-id="${connectorId}"]`);
+    const fixedPoint = end === "from" ? connector.toPoint : connector.fromPoint;
+    const fixedElement = fixedId ? findEndpointElement(canvas, fixedId) : null;
+    const fixed = fixedElement
+      ? anchorForCard(fixedElement, end === "from" ? connector.toSide ?? "left" : connector.fromSide ?? "right", rect).point
+      : fixedPoint ? { x: cam.x + fixedPoint.x * cam.zoom, y: cam.y + fixedPoint.y * cam.zoom } : null;
+    if (!fixed) return;
     let moved = false;
-    let hoverEl: HTMLElement | null = null;
-    let snap: { cardId: string; side: ConnectorSide } | null = null;
-    let lastSnapKey = "";
-
-    const triggerSnapPulse = (): void => {
-      layerEl.classList.remove("is-snap-pulse");
-      void layerEl.getBoundingClientRect();
-      layerEl.classList.add("is-snap-pulse");
+    let last = { x: event.clientX, y: event.clientY };
+    let chosen: { cardId: string; side: ConnectorSide } | null = null;
+    const start = { ...last };
+    const move = (ev: PointerEvent) => {
+      last = { x: ev.clientX, y: ev.clientY };
+      if (!moved && Math.hypot(last.x - start.x, last.y - start.y) < 4) return;
+      moved = true;
+      document.body.classList.add("is-retargeting");
+      if (group) group.style.opacity = "0";
+      const px = last.x - rect.left, py = last.y - rect.top;
+      const found = findConnectorSnap(canvas, rect, px, py, fixedId, fixed);
+      chosen = found ? { cardId: found.cardId, side: found.side } : null;
+      const world = { x: round((px - cam.x) / cam.zoom), y: round((py - cam.y) / cam.zoom) };
+      const candidate = { ...connector, [end]: found?.cardId ?? "",
+        [end + "Side"]: found?.side ?? (end === "from" ? "right" : "left"),
+        [end + "Point"]: found ? undefined : world };
+      setPreview({ connector: candidate, path, arrow });
+      draftLayerRef.current?.classList.add("is-snapped");
     };
-
-    const setTarget = (cardEl: HTMLElement | null, snapSide: ConnectorSide | null): void => {
-      if (hoverEl && hoverEl !== cardEl) {
-        hoverEl.classList.remove("connect-target");
-        delete hoverEl.dataset.snapSide;
-      }
-      hoverEl = cardEl;
-      if (!hoverEl) return;
-      hoverEl.classList.add("connect-target");
-      if (snapSide) hoverEl.dataset.snapSide = snapSide;
-      else delete hoverEl.dataset.snapSide;
-    };
-
-    const updateDraft = (clientX: number, clientY: number): void => {
-      const px = clientX - cRect.left;
-      const py = clientY - cRect.top;
-      const found = findConnectorSnap(canvas, cRect, px, py, fixedCardId, fixedAnchor.point);
-      if (found) {
-        snap = { cardId: found.cardId, side: found.side };
-        if (lastSnapKey !== `${found.cardId}:${found.side}`) {
-          setPreview({ path: pathEl, arrow: arrowEl, connector: end === "to"
-            ? { ...connector, to: found.cardId, toSide: found.side }
-            : { ...connector, from: found.cardId, fromSide: found.side } });
-        }
-        dotEl.style.opacity = "0";
-        ringEl.style.opacity = "0";
-        layerEl.classList.add("is-snapped");
-        layerEl.classList.remove("is-detaching");
-        const nextKey = `${found.cardId}:${found.side}`;
-        if (nextKey !== lastSnapKey) {
-          lastSnapKey = nextKey;
-          triggerSnapPulse();
-        }
-        setTarget(found.cardEl, found.side);
-      } else {
-        snap = null;
-        if (lastSnapKey) setPreview(null);
-        lastSnapKey = "";
-        pathEl.setAttribute("d", draftCurve(fixedAnchor.point, fixedAnchor.normal, { x: px, y: py }));
-        arrowEl.removeAttribute("d");
-        dotEl.setAttribute("cx", String(round(px)));
-        dotEl.setAttribute("cy", String(round(py)));
-        dotEl.style.opacity = "1";
-        ringEl.style.opacity = "0";
-        layerEl.classList.remove("is-snapped", "is-snap-pulse");
-        layerEl.classList.toggle("is-detaching", moved);
-        setTarget(null, null);
-      }
-    };
-    const clearDraft = (): void => {
-      setPreview(null);
-      pathEl.removeAttribute("d");
-      arrowEl.removeAttribute("d");
-      dotEl.setAttribute("cx", "-20");
-      dotEl.setAttribute("cy", "-20");
-      dotEl.style.opacity = "0";
-      ringEl.style.opacity = "0";
-      layerEl.classList.remove("is-snapped", "is-snap-pulse", "is-detaching");
-      layerEl.style.removeProperty("--draft-color");
-      layerEl.style.removeProperty("--draft-width");
-      layerEl.style.removeProperty("--draft-dash");
-    };
-
-    updateDraft(event.clientX, event.clientY);
-    try {
-      canvas.setPointerCapture(event.pointerId);
-    } catch {
-      /* ignore */
-    }
-
-    const cleanup = (): void => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-      window.removeEventListener("pointercancel", onCancel);
-      window.removeEventListener("keydown", onKey, true);
-      try {
-        if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
-      } catch {
-        /* ignore */
-      }
+    const cleanup = () => {
+      window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", cancel); window.removeEventListener("keydown", key, true);
       document.body.classList.remove("is-retargeting");
-      if (groupEl) groupEl.style.opacity = previousOpacity;
-      setTarget(null, null);
-      clearDraft();
+      if (group) group.style.opacity = "";
+      setPreview(null); path.removeAttribute("d"); arrow.removeAttribute("d");
+      draftLayerRef.current?.classList.remove("is-snapped");
     };
-    const onMove = (ev: PointerEvent): void => {
-      if (!moved && Math.hypot(ev.clientX - startX, ev.clientY - startY) > 6) moved = true;
-      updateDraft(ev.clientX, ev.clientY);
-    };
-    const onUp = (): void => {
-      const chosen = snap;
-      const wasDragged = moved;
+    const up = () => {
       cleanup();
-      if (!chosen) {
-        // Pulled off onto blank space: cancel/delete the connector (simple click without drag keeps it).
-        if (wasDragged) {
-          const ws = useWorkspace.getState();
-          ws.select({ kind: "connector", id: connectorId });
-          ws.deleteSelection();
-        }
-        return;
-      }
-      const result = useWorkspace.getState().moveConnectorEndpoint(connectorId, end, chosen.cardId, chosen.side);
-      if (result === "exists") {
-        useWorkspace.getState().showToast("这组完全相同的连线已经存在了 · 换个卡片或边缘试试");
-      }
+      if (!moved) return;
+      if (chosen) {
+        const result = useWorkspace.getState().moveConnectorEndpoint(connectorId, end, chosen.cardId, chosen.side);
+        if (result === "exists") useWorkspace.getState().showToast("这组连线已经存在");
+      } else useWorkspace.getState().detachConnectorEnd(connectorId, end,
+        (last.x - rect.left - cam.x) / cam.zoom, (last.y - rect.top - cam.y) / cam.zoom);
     };
-    const onCancel = (): void => cleanup();
-    const onKey = (ev: KeyboardEvent): void => {
-      if (ev.key === "Escape") {
-        ev.preventDefault();
-        ev.stopPropagation();
-        cleanup();
-      }
-    };
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-    window.addEventListener("pointercancel", onCancel);
-    window.addEventListener("keydown", onKey, true);
+    const cancel = () => cleanup();
+    const key = (ev: KeyboardEvent) => { if (ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); cancel(); } };
+    window.addEventListener("pointermove", move); window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", cancel); window.addEventListener("keydown", key, true);
   };
 
   const measureFreeBox = useCallback((free: FreeCard): LayoutBox => {
@@ -1191,9 +1083,10 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
     const boardNow = selectCurrentBoard(state);
     if (!boardNow) return false;
     const single = columnId && !(state.selectedColumnIds.includes(columnId) &&
-      state.selectedCardIds.length + state.selectedColumnIds.length > 1);
+      state.selectedCardIds.length + state.selectedColumnIds.length + state.selectedConnectorIds.length > 1);
     const cardSet = new Set(single ? [] : state.selectedCardIds);
     const colSet = new Set(single ? [columnId] : state.selectedColumnIds);
+    const lines = single ? [] : (boardNow.connectors ?? []).filter((c) => state.selectedConnectorIds.includes(c.id));
     const boxes = [...boardNow.freeCards.map(measureFreeBox), ...boardNow.columns.map(measureColumnBox)];
     const moving = (b: LayoutBox) => b.id.startsWith("col:") ? colSet.has(b.id.slice(4)) : cardSet.has(b.id);
     const bounds = selectionBounds(boxes.filter(moving));
@@ -1264,6 +1157,8 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
         useWorkspace.getState().moveBoardItems(
           cardItems.map((item) => ({ id: item.id, x: item.origX + dx, y: item.origY + dy })),
           colItems.map((item) => ({ id: item.id, x: item.origX + dx, y: item.origY + dy })),
+          undefined,
+          lines.map((item) => ({ id: item.id, dx, dy })),
         );
         window.requestAnimationFrame(() => window.dispatchEvent(new Event("mila:layout")));
       }
@@ -1287,6 +1182,7 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
     const additive = event.ctrlKey || event.metaKey || event.shiftKey;
     const initialCards = additive ? [...useWorkspace.getState().selectedCardIds] : [];
     const initialCols = additive ? [...useWorkspace.getState().selectedColumnIds] : [];
+    const initialLines = additive ? [...useWorkspace.getState().selectedConnectorIds] : [];
     let moved = false;
 
     canvas.focus({ preventScroll: true });
@@ -1296,7 +1192,7 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
       top: number,
       right: number,
       bottom: number,
-    ): { cards: string[]; columns: string[] } => {
+    ): { cards: string[]; columns: string[]; lines: string[] } => {
       const cards: string[] = [];
       const columns: string[] = [];
       const cardNodes = canvas.querySelectorAll<HTMLElement>(".world > .free-card");
@@ -1320,7 +1216,21 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
           columns.push(id);
         }
       }
-      return { cards, columns };
+      const lines: string[] = [];
+      for (const path of canvas.querySelectorAll<SVGPathElement>(".connector-group .connector-line")) {
+        const id = path.closest<SVGGElement>(".connector-group")?.dataset.connectorId;
+        if (!id) continue;
+        const length = path.getTotalLength();
+        const steps = Math.max(1, Math.min(600, Math.ceil(length / 4)));
+        for (let i = 0; i <= steps; i++) {
+          const p = path.getPointAtLength(length * i / steps);
+          if (p.x + cRect.left >= left && p.x + cRect.left <= right &&
+              p.y + cRect.top >= top && p.y + cRect.top <= bottom) {
+            lines.push(id); break;
+          }
+        }
+      }
+      return { cards, columns, lines };
     };
 
     const onMove = (ev: PointerEvent): void => {
@@ -1341,7 +1251,8 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
       const hits = hitItems(left, top, right, bottom);
       const mergedCards = additive ? Array.from(new Set([...initialCards, ...hits.cards])) : hits.cards;
       const mergedCols = additive ? Array.from(new Set([...initialCols, ...hits.columns])) : hits.columns;
-      useWorkspace.getState().setMultiSelection(mergedCards, mergedCols);
+      const mergedLines = additive ? Array.from(new Set([...initialLines, ...hits.lines])) : hits.lines;
+      useWorkspace.getState().setMultiSelection(mergedCards, mergedCols, mergedLines);
     };
 
     const finish = (): void => {
@@ -1387,21 +1298,11 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
       startMarquee(event);
       return;
     }
-    // Edge dot pressed: drag out a new connection from either a card or a column.
-    const handleEl = target.closest<HTMLElement>(".connect-handle");
-    if (handleEl) {
-      const ownerEl = handleEl.parentElement;
-      const isCol = Boolean(ownerEl?.classList.contains("column"));
-      const ownerId = isCol ? ownerEl?.dataset.columnId : ownerEl?.dataset.cardId;
-      const side = handleEl.dataset.side as ConnectorSide | undefined;
-      if (ownerId && side) startConnect(event, ownerId, side, isCol ? "column" : "card");
-      return;
-    }
     const cardEl = target.closest<HTMLElement>(".free-card, .column-card-slot");
     const colEl = target.closest<HTMLElement>(".column");
     const interactive = Boolean(target.closest("input, textarea, button, [contenteditable='true'], [contenteditable]"));
     const st = useWorkspace.getState();
-    const totalMulti = st.selectedCardIds.length + st.selectedColumnIds.length;
+    const totalMulti = st.selectedCardIds.length + st.selectedColumnIds.length + st.selectedConnectorIds.length;
     if (cardEl) {
       const cardId = cardEl.dataset.cardId;
       if (cardId) {
@@ -1464,7 +1365,7 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
     if (editor && editor === document.activeElement) return;
 
     // Multi-selection group drag: dragging any selected free card moves the whole group together.
-    if (state.selectedCardIds.length + state.selectedColumnIds.length > 1 && state.selectedCardIds.includes(cardId)) {
+    if (state.selectedCardIds.length + state.selectedColumnIds.length + state.selectedConnectorIds.length > 1 && state.selectedCardIds.includes(cardId)) {
       startGroupDrag(event);
       return;
     }
@@ -1740,7 +1641,7 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
     return <div className="stage canvas-stage" ref={stageRef} />;
   }
 
-  const isEmpty = board.columns.length === 0 && board.freeCards.length === 0;
+  const isEmpty = board.columns.length === 0 && board.freeCards.length === 0 && !(board.connectors?.length);
   const selectedCardId = selection?.kind === "card" ? selection.id : undefined;
   const multiCardSet = new Set(selectedCardIds);
   const multiColSet = new Set(selectedColumnIds);
@@ -1769,6 +1670,7 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
           canvasRef={canvasRef}
           zoom={cam.zoom}
           selectedId={selection?.kind === "connector" ? selection.id : null}
+          selectedIds={selectedConnectorIds}
           onMenu={onConnectorMenu}
           onRetargetStart={startRetarget}
         />

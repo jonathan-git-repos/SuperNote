@@ -1010,6 +1010,39 @@ test("a folder's custom icon is editable, survives duplication and stays optiona
 /* Connector styling                                                   */
 /* ------------------------------------------------------------------ */
 
+test("free connector endpoints, bend and mixed selection survive undo and normalization", async () => {
+  await resetWithBoard("独立连线");
+  state().addFreeNoteAt(40, 40);
+  const cardId = board().freeCards[0].card.id;
+  state().addFreeConnector(200, 200);
+  const id = board().connectors![0].id;
+  eq([board().connectors![0].fromPoint, board().connectors![0].toPoint], [{ x: 120, y: 200 }, { x: 280, y: 200 }]);
+  state().setConnectorBend(id, 42);
+  eq(state().moveConnectorEndpoint(id, "from", cardId, "right"), "updated");
+  state().addFreeConnector(400, 400);
+  const second = board().connectors![1].id;
+  eq(state().moveConnectorEndpoint(second, "from", cardId, "right"), "updated");
+  state().select({ kind: "connector", id: second });
+  state().deleteSelection();
+  eq([board().connectors![0].from, board().connectors![0].fromPoint], [cardId, undefined]);
+  state().detachConnectorEnd(id, "from", 95, 115);
+  const link = board().connectors![0];
+  eq([link.from, link.fromPoint, link.bend], ["", { x: 95, y: 115 }, 42]);
+  const doc = structuredClone(state().doc!);
+  eq(normalizeBoardDoc(doc).root.connectors![0].fromPoint, { x: 95, y: 115 });
+  state().setMultiSelection([cardId], [], [id]);
+  state().moveBoardItems([{ id: cardId, x: 65, y: 55 }], [], undefined, [{ id, dx: 25, dy: 15 }]);
+  eq([board().connectors![0].fromPoint, board().connectors![0].toPoint],
+    [{ x: 120, y: 130 }, { x: 305, y: 215 }]);
+  state().undo();
+  eq(board().connectors![0].fromPoint, { x: 95, y: 115 });
+  state().setMultiSelection([cardId], [], [id]);
+  state().deleteSelection();
+  eq([board().freeCards.length, board().connectors!.length], [0, 0]);
+  state().undo();
+  eq([board().freeCards.length, board().connectors!.length], [1, 1]);
+});
+
 test("updateConnector restyles color, thickness and dash pattern, all undoable", async () => {
   await resetWithBoard("线条样式");
   state().addFreeNoteAt(60, 60);

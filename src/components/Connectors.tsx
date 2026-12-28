@@ -16,7 +16,7 @@ import {
   type ConnectorLineStyle,
   type ConnectorSide,
 } from "../types";
-import { useWorkspace } from "../store/useWorkspace";
+import { selectCamera, useWorkspace } from "../store/useWorkspace";
 
 /* ------------------------------------------------------------------ */
 /* Geometry helpers                                                    */
@@ -212,8 +212,8 @@ export function spreadEndpoints(links: Connection[]): void {
     edges.set(key, ports);
   }
   for (const { connector, a, b, width } of links) {
-    add(connector.from, a, b, width);
-    add(connector.to, b, a, width);
+    add(connector.from || connector.id + ":from", a, b, width);
+    add(connector.to || connector.id + ":to", b, a, width);
   }
   for (const ports of edges.values()) {
     ports.sort((p, q) => p.order - q.order);
@@ -260,7 +260,7 @@ export function connectorCurve(
   archLift = 0,
   zoom = 1,
   stems = { start: 0, end: 0 },
-): { d: string; arrow: string } {
+): { d: string; arrow: string; mid: Point } {
   const rawK = connectorHandleLength(p1, n1, p2, n2, archLift, zoom);
   const angled = n1.x * n1.y !== 0 || n2.x * n2.y !== 0;
   const k = angled ? Math.min(rawK, 0.35 * Math.hypot(p2.x - p1.x, p2.y - p1.y)) : rawK;
@@ -280,7 +280,11 @@ export function connectorCurve(
   const d = `M ${pair(p1)}` + (stems.start ? ` L ${pair(startBend)}` : "")
     + ` C ${pair(c1)}, ${pair(c2)}, ${pair(endBend)}` + (stems.end ? ` L ${pair(end)}` : "");
   const arrow = `M ${r(p2.x)} ${r(p2.y)} L ${r(bx - uy * half)} ${r(by + ux * half)} L ${r(bx + uy * half)} ${r(by - ux * half)} Z`;
-  return { d, arrow };
+  const mid = {
+    x: (startBend.x + 3*c1.x + 3*c2.x + endBend.x) / 8,
+    y: (startBend.y + 3*c1.y + 3*c2.y + endBend.y) / 8,
+  };
+  return { d, arrow, mid };
 }
 
 /** The rubber-band preview shown while dragging a new connection: a quadratic bend leaving the source side. */
@@ -301,6 +305,7 @@ interface ConnectorGeometry {
   arrow: string;
   start: Point;
   end: Point;
+  mid: Point;
 }
 
 function samePoint(a: Point, b: Point): boolean {
@@ -329,15 +334,19 @@ export function layoutConnectors(canvas: HTMLElement, connectors: Connector[], z
   for (const connector of connectors) {
     const fromEl = findEndpointElement(canvas, connector.from);
     const toEl = findEndpointElement(canvas, connector.to);
-    if (!fromEl || !toEl) continue;
+    if ((!fromEl && !connector.fromPoint) || (!toEl && !connector.toPoint)) continue;
     // Cards in collapsed columns (display:none) have a zero box: skip them until expanded again.
-    const fr = connectorBoxElement(fromEl).getBoundingClientRect();
-    const tr = connectorBoxElement(toEl).getBoundingClientRect();
-    if (fr.width < 2 || fr.height < 2 || tr.width < 2 || tr.height < 2) continue;
+    const fr = fromEl && connectorBoxElement(fromEl).getBoundingClientRect();
+    const tr = toEl && connectorBoxElement(toEl).getBoundingClientRect();
+    if ((fr && (fr.width < 2 || fr.height < 2)) || (tr && (tr.width < 2 || tr.height < 2))) continue;
     const fromSide = connector.fromSide ?? "right";
     const toSide = connector.toSide ?? "left";
-    const a = anchorForCard(fromEl, fromSide, cRect);
-    const b = anchorForCard(toEl, toSide, cRect);
+    const cam = selectCamera(useWorkspace.getState()) ?? { x: 108, y: 56, zoom: 1 };
+    const world = (p: Point): Point => ({ x: cam.x + p.x * zoom, y: cam.y + p.y * zoom });
+    const a = fromEl ? anchorForCard(fromEl, fromSide, cRect)
+      : { point: world(connector.fromPoint!), normal: { x: 1, y: 0 }, span: 1 };
+    const b = toEl ? anchorForCard(toEl, toSide, cRect)
+      : { point: world(connector.toPoint!), normal: { x: -1, y: 0 }, span: 1 };
     const width = connectorWidth(connector.width, zoom);
     measured.push({ connector, a, b, width });
   }
@@ -410,9 +419,29 @@ export function routeConnections(measured: Connection[], zoom: number): Connecto
   }
   return measured.map((m) => {
     const arch = lifts.get(m);
-    const curve = connectorCurve(m.a.point, m.a.normal, m.b.point, m.b.normal, m.width, arch?.lift, zoom, arch);
-    return { id: m.connector.id, d: curve.d, arrow: curve.arrow, start: m.a.point, end: m.b.point };
+    const curve = m.connector.bend === undefined
+      ? connectorCurve(m.a.point, m.a.normal, m.b.point, m.b.normal, m.width, arch?.lift, zoom, arch)
+      : customConnectorCurve(m.a.point, m.b.point, m.connector.bend * zoom, m.width);
+    return { id: m.connector.id, d: curve.d, arrow: curve.arrow, start: m.a.point, end: m.b.point, mid: curve.mid };
   });
+}
+
+export function customConnectorCurve(a: Point, b: Point, bend: number, width: number) {
+  const dx = b.x - a.x, dy = b.y - a.y, len = Math.max(1, Math.hypot(dx, dy));
+  const n = { x: -dy / len, y: dx / len };
+  const mid = { x: (a.x + b.x) / 2 + n.x * bend, y: (a.y + b.y) / 2 + n.y * bend };
+  const c = { x: 2 * mid.x - (a.x + b.x) / 2, y: 2 * mid.y - (a.y + b.y) / 2 };
+  const direction = { x: b.x - c.x, y: b.y - c.y };
+  const dlen = Math.max(1, Math.hypot(direction.x, direction.y));
+  const ux = direction.x / dlen, uy = direction.y / dlen;
+  const back = Math.min(7 * Math.sqrt(width / DEFAULT_CONNECTOR_WIDTH), len * .45), half = back * .47;
+  const bx = b.x - ux * back, by = b.y - uy * back;
+  const end = { x: b.x - ux * back * .9, y: b.y - uy * back * .9 };
+  return {
+    d: `M ${r(a.x)} ${r(a.y)} Q ${r(c.x)} ${r(c.y)} ${r(end.x)} ${r(end.y)}`,
+    arrow: `M ${r(b.x)} ${r(b.y)} L ${r(bx - uy * half)} ${r(by + ux * half)} L ${r(bx + uy * half)} ${r(by - ux * half)} Z`,
+    mid,
+  };
 }
 
 export interface ConnectorPreview {
@@ -429,12 +458,14 @@ export function ConnectorsLayer({
   selectedId,
   onMenu,
   onRetargetStart,
+  selectedIds,
 }: {
   board: BoardNode;
   preview: ConnectorPreview | null;
   canvasRef: RefObject<HTMLDivElement | null>;
   zoom: number;
   selectedId: string | null;
+  selectedIds: string[];
   onMenu: (event: ReactMouseEvent, connector: Connector) => void;
   /** Pointer pressed on a connector endpoint handle: start dragging that end to a new card / edge. */
   onRetargetStart: (event: ReactPointerEvent, connectorId: string, end: "from" | "to") => void;
@@ -495,7 +526,7 @@ export function ConnectorsLayer({
       {geometry.map((g) => {
         const connector = connectors.find((c) => c.id === g.id);
         if (!connector) return null;
-        const selected = selectedId === g.id;
+        const selected = selectedId === g.id || selectedIds.includes(g.id);
         const width = connectorWidth(connector.width, zoom);
         const dash = connectorDash(connector.lineStyle ?? DEFAULT_CONNECTOR_STYLE, width);
         const styleVars = {
@@ -568,11 +599,42 @@ export function ConnectorsLayer({
                   >
                     <title>{end === "from" ? "按住拖动起点：拉开并重新连接到另一张卡片或边缘" : "按住拖动箭头端：拉开并重新连接到另一张卡片或边缘"}</title>
                   </circle>
-                  {/* No visible knob is drawn at the ends: the side of the line stays clean. The
-                      transparent hit disc above is still there, so pressing near an end drags it. */}
+                  {selected && <circle className="connector-control-dot" cx={pt.x} cy={pt.y} r="4" pointerEvents="none" />}
+
                 </g>
               );
             })}
+            {selected && <circle className="connector-bend-handle"
+              cx={g.mid.x}
+              cy={g.mid.y}
+              r="6" onPointerDown={(event: ReactPointerEvent) => {
+                event.preventDefault(); event.stopPropagation();
+                const rect = canvasRef.current?.getBoundingClientRect();
+                const handle = event.currentTarget;
+                if (!rect) return;
+                const dx = g.end.x - g.start.x, dy = g.end.y - g.start.y;
+                const len = Math.max(1, Math.hypot(dx, dy));
+                let bend = connector.bend ?? 0;
+                const move = (ev: PointerEvent) => {
+                  bend = ((ev.clientX - rect.left - (g.start.x + g.end.x)/2) * -dy / len
+                    + (ev.clientY - rect.top - (g.start.y + g.end.y)/2) * dx / len) / zoom;
+                  const line = canvasRef.current?.querySelector<SVGPathElement>(`.connector-group[data-connector-id="${g.id}"] .connector-line`);
+                  const arrow = canvasRef.current?.querySelector<SVGPathElement>(`.connector-group[data-connector-id="${g.id}"] .connector-arrowhead`);
+                  const curve = customConnectorCurve(g.start, g.end, bend * zoom, width);
+                  line?.setAttribute("d", curve.d); arrow?.setAttribute("d", curve.arrow);
+                  handle.setAttribute("cx", String((g.start.x + g.end.x)/2 - dy/len*bend*zoom));
+                  handle.setAttribute("cy", String((g.start.y + g.end.y)/2 + dx/len*bend*zoom));
+                };
+                const cleanup = () => {
+                  window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", finish);
+                  window.removeEventListener("pointercancel", cancel); window.removeEventListener("keydown", key, true);
+                };
+                const finish = () => { cleanup(); useWorkspace.getState().setConnectorBend(g.id, bend); };
+                const cancel = () => { cleanup(); window.dispatchEvent(new Event("mila:layout")); };
+                const key = (ev: KeyboardEvent) => { if (ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); cancel(); } };
+                window.addEventListener("pointermove", move); window.addEventListener("pointerup", finish);
+                window.addEventListener("pointercancel", cancel); window.addEventListener("keydown", key, true);
+              }}><title>拖动调整弧度</title></circle>}
           </g>
         );
       })}

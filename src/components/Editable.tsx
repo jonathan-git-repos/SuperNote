@@ -12,6 +12,8 @@ interface EditableProps {
   style?: CSSProperties;
   ariaLabel?: string;
   spellCheck?: boolean;
+  editable?: boolean;
+  onDoubleClick?: () => void;
 }
 
 export function readEditableText(el: HTMLElement): string {
@@ -49,7 +51,7 @@ function insertPlainText(el: HTMLElement, text: string): void {
  * updated on blur, which keeps typing smooth and makes each edit one undo step.
  */
 export const Editable = forwardRef<HTMLDivElement, EditableProps>(function Editable(
-  { value, onCommit, onFocus, onBlur, onEnter, singleLine, className = "", placeholder, style, ariaLabel, spellCheck = false },
+  { value, onCommit, onFocus, onBlur, onEnter, singleLine, className = "", placeholder, style, ariaLabel, spellCheck = false, editable = true, onDoubleClick },
   ref,
 ) {
   const innerRef = useRef<HTMLDivElement>(null);
@@ -72,7 +74,8 @@ export const Editable = forwardRef<HTMLDivElement, EditableProps>(function Edita
     <div
       ref={innerRef}
       className={`editable ${className}`.trim()}
-      contentEditable
+      contentEditable={editable}
+      onDoubleClick={onDoubleClick}
       suppressContentEditableWarning
       spellCheck={spellCheck}
       role="textbox"

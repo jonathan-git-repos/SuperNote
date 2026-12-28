@@ -135,6 +135,11 @@ export interface Connector {
   id: string;
   from: string;
   to: string;
+  /** World coordinates for detached ends. */
+  fromPoint?: { x: number; y: number };
+  toPoint?: { x: number; y: number };
+  /** Perpendicular displacement of the curve midpoint in world units. */
+  bend?: number;
   fromSide?: ConnectorSide;
   toSide?: ConnectorSide;
   /** Stroke color as a hex string; undefined = theme default (soft gray-white). */

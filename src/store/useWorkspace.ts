@@ -79,6 +79,7 @@ interface StoreState {
   selectedCardIds: string[];
   /** Ids of columns currently multi-selected (for group move, align, recolor, duplicate, delete). */
   selectedColumnIds: string[];
+  selectedConnectorIds: string[];
   /** When false (default), left-dragging blank canvas draws a box selection; when true, left-dragging pans. */
   panMode: boolean;
   theme: ThemeMode;
@@ -107,7 +108,10 @@ interface StoreState {
   toggleSelectFreeCard: (cardId: string) => void;
   toggleSelectColumn: (columnId: string) => void;
   setSelectedFreeCards: (cardIds: string[]) => void;
-  setMultiSelection: (cardIds: string[], columnIds?: string[]) => void;
+  setMultiSelection: (cardIds: string[], columnIds?: string[], connectorIds?: string[]) => void;
+  addFreeConnector: (x: number, y: number) => void;
+  detachConnectorEnd: (id: string, end: "from" | "to", x: number, y: number) => void;
+  setConnectorBend: (id: string, bend: number) => void;
   setPanMode: (active: boolean) => void;
   setTheme: (theme: ThemeMode, persist?: boolean) => void;
   toggleTheme: () => void;
@@ -153,6 +157,7 @@ interface StoreState {
     cardUpdates: Array<{ id: string; x: number; y: number }>,
     columnUpdates: Array<{ id: string; x: number; y: number }>,
     toastMessage?: string,
+    lineUpdates?: Array<{ id: string; dx: number; dy: number }>,
   ) => void;
   batchSetColor: (color: CardColor) => void;
   batchDuplicate: () => void;
@@ -342,7 +347,7 @@ export const useWorkspace = create<StoreState>((set, get) => ({
   history: { past: [], future: [] },
   selection: null,
   selectedCardIds: [],
-  selectedColumnIds: [],
+  selectedColumnIds: [], selectedConnectorIds: [],
   panMode: false,
   theme: readInitialTheme(),
   canvasBackground: (() => {
@@ -401,7 +406,7 @@ export const useWorkspace = create<StoreState>((set, get) => ({
         history: { past: [], future: [] },
         selection: null,
         selectedCardIds: [],
-        selectedColumnIds: [],
+        selectedColumnIds: [], selectedConnectorIds: [],
         panMode: false,
         saveStatus: "saved",
         editBase: null,
@@ -439,7 +444,7 @@ export const useWorkspace = create<StoreState>((set, get) => ({
         history: { past: [], future: [] },
         selection: null,
         selectedCardIds: [],
-        selectedColumnIds: [],
+        selectedColumnIds: [], selectedConnectorIds: [],
         panMode: false,
         saveStatus: "saved",
         editBase: null,
@@ -469,7 +474,7 @@ export const useWorkspace = create<StoreState>((set, get) => ({
         history: { past: [], future: [] },
         selection: null,
         selectedCardIds: [],
-        selectedColumnIds: [],
+        selectedColumnIds: [], selectedConnectorIds: [],
         panMode: false,
         saveStatus: "saved",
         editBase: null,
@@ -492,7 +497,7 @@ export const useWorkspace = create<StoreState>((set, get) => ({
       history: { past: [], future: [] },
       selection: null,
       selectedCardIds: [],
-      selectedColumnIds: [],
+      selectedColumnIds: [], selectedConnectorIds: [],
       panMode: false,
       editBase: null,
       focusRequest: null,
@@ -514,7 +519,7 @@ export const useWorkspace = create<StoreState>((set, get) => ({
           history: { past: [], future: [] },
           selection: null,
           selectedCardIds: [],
-          selectedColumnIds: [],
+          selectedColumnIds: [], selectedConnectorIds: [],
           panMode: false,
           editBase: null,
           focusRequest: null,
@@ -574,7 +579,7 @@ export const useWorkspace = create<StoreState>((set, get) => ({
       pathIds: chain.map((b) => b.id),
       selection: null,
       selectedCardIds: [],
-      selectedColumnIds: [],
+      selectedColumnIds: [], selectedConnectorIds: [],
       panMode: false,
       editBase: null,
       focusRequest: null,
@@ -591,7 +596,7 @@ export const useWorkspace = create<StoreState>((set, get) => ({
       pathIds: chain.map((b) => b.id),
       selection: null,
       selectedCardIds: [],
-      selectedColumnIds: [],
+      selectedColumnIds: [], selectedConnectorIds: [],
       panMode: false,
       editBase: null,
       focusRequest: null,
@@ -605,7 +610,7 @@ export const useWorkspace = create<StoreState>((set, get) => ({
     const board = currentBoard(state.doc.root, state.pathIds);
     const card = findCardInBoard(board, cardId);
     if (!card || card.type !== "doc") return;
-    set({ openDocId: cardId, selection: { kind: "card", id: cardId }, selectedCardIds: [], selectedColumnIds: [] });
+    set({ openDocId: cardId, selection: { kind: "card", id: cardId }, selectedCardIds: [], selectedColumnIds: [], selectedConnectorIds: [] });
   },
 
   closeDoc: () => {
@@ -617,6 +622,7 @@ export const useWorkspace = create<StoreState>((set, get) => ({
       selection,
       selectedCardIds: selection?.kind === "card" && !selection.columnId ? [selection.id] : [],
       selectedColumnIds: selection?.kind === "column" ? [selection.id] : [],
+      selectedConnectorIds: selection?.kind === "connector" ? [selection.id] : [],
     }),
 
   toggleSelectFreeCard: (cardId) => {
@@ -643,7 +649,7 @@ export const useWorkspace = create<StoreState>((set, get) => ({
         : nextCols.length > 0
           ? { kind: "column", id: nextCols[nextCols.length - 1] }
           : null;
-    set({ selectedCardIds: nextCards, selectedColumnIds: nextCols, selection: nextSel });
+    set({ selectedCardIds: nextCards, selectedColumnIds: nextCols, selectedConnectorIds: [], selection: nextSel });
   },
 
   toggleSelectColumn: (columnId) => {
@@ -670,14 +676,14 @@ export const useWorkspace = create<StoreState>((set, get) => ({
         : nextCards.length > 0
           ? { kind: "card", id: nextCards[nextCards.length - 1] }
           : null;
-    set({ selectedCardIds: nextCards, selectedColumnIds: nextCols, selection: nextSel });
+    set({ selectedCardIds: nextCards, selectedColumnIds: nextCols, selectedConnectorIds: [], selection: nextSel });
   },
 
   setSelectedFreeCards: (cardIds) => {
     get().setMultiSelection(cardIds, []);
   },
 
-  setMultiSelection: (cardIds, columnIds = []) => {
+  setMultiSelection: (cardIds, columnIds = [], connectorIds = []) => {
     const state = get();
     if (!state.doc) return;
     const board = currentBoard(state.doc.root, state.pathIds);
@@ -685,13 +691,14 @@ export const useWorkspace = create<StoreState>((set, get) => ({
     const validCols = new Set(board.columns.map((c) => c.id));
     const uniqueCards = Array.from(new Set(cardIds)).filter((id) => validCards.has(id));
     const uniqueCols = Array.from(new Set(columnIds)).filter((id) => validCols.has(id));
+    const uniqueLines = Array.from(new Set(connectorIds)).filter((id) => board.connectors?.some((c) => c.id === id));
     const nextSel: Selection =
       uniqueCards.length > 0
         ? { kind: "card", id: uniqueCards[uniqueCards.length - 1] }
         : uniqueCols.length > 0
           ? { kind: "column", id: uniqueCols[uniqueCols.length - 1] }
-          : null;
-    set({ selectedCardIds: uniqueCards, selectedColumnIds: uniqueCols, selection: nextSel });
+          : uniqueLines.length > 0 ? { kind: "connector", id: uniqueLines[uniqueLines.length - 1] } : null;
+    set({ selectedCardIds: uniqueCards, selectedColumnIds: uniqueCols, selectedConnectorIds: uniqueLines, selection: nextSel });
   },
 
   setPanMode: (active) => set({ panMode: active }),
@@ -712,8 +719,8 @@ export const useWorkspace = create<StoreState>((set, get) => ({
   },
 
   clearSelection: () => {
-    if (get().selection !== null || get().selectedCardIds.length > 0 || get().selectedColumnIds.length > 0) {
-      set({ selection: null, selectedCardIds: [], selectedColumnIds: [] });
+    if (get().selection !== null || get().selectedCardIds.length > 0 || get().selectedColumnIds.length > 0 || get().selectedConnectorIds.length > 0) {
+      set({ selection: null, selectedCardIds: [], selectedColumnIds: [], selectedConnectorIds: [] });
     }
   },
 
@@ -997,8 +1004,8 @@ export const useWorkspace = create<StoreState>((set, get) => ({
     get().moveBoardItems(updates, [], toastMessage);
   },
 
-  moveBoardItems: (cardUpdates, columnUpdates, toastMessage) => {
-    if (cardUpdates.length === 0 && columnUpdates.length === 0) return;
+  moveBoardItems: (cardUpdates, columnUpdates, toastMessage, lineUpdates = []) => {
+    if (cardUpdates.length === 0 && columnUpdates.length === 0 && lineUpdates.length === 0) return;
     const cardsById = new Map(cardUpdates.map((u) => [u.id, u]));
     const colsById = new Map(columnUpdates.map((u) => [u.id, u]));
     const changed = get().applyChange((board) => {
@@ -1007,6 +1014,14 @@ export const useWorkspace = create<StoreState>((set, get) => ({
         if (next) {
           free.x = round(next.x);
           free.y = round(next.y);
+        }
+      }
+      for (const update of lineUpdates) {
+        const line = board.connectors?.find((c) => c.id === update.id);
+        if (!line) continue;
+        for (const end of ["from", "to"] as const) {
+          const point = end === "from" ? line.fromPoint : line.toPoint;
+          if (point && !line[end]) { point.x = round(point.x + update.dx); point.y = round(point.y + update.dy); }
         }
       }
       for (const col of board.columns) {
@@ -1110,7 +1125,7 @@ export const useWorkspace = create<StoreState>((set, get) => ({
         : nextColIds.length > 0
           ? { kind: "column", id: nextColIds[nextColIds.length - 1] }
           : null;
-    set({ selectedCardIds: nextCardIds, selectedColumnIds: nextColIds, selection: nextSel });
+    set({ selectedCardIds: nextCardIds, selectedColumnIds: nextColIds, selectedConnectorIds: [], selection: nextSel });
     state.showToast(`已批量复制 ${nextCardIds.length + nextColIds.length} 项`);
   },
 
@@ -1198,6 +1213,33 @@ export const useWorkspace = create<StoreState>((set, get) => ({
     });
   },
 
+  addFreeConnector: (x, y) => {
+    const id = uid("line");
+    get().applyChange((board) => {
+      board.connectors = [...(board.connectors ?? []), {
+        id, from: "", to: "", fromPoint: { x: round(x - 80), y: round(y) },
+        toPoint: { x: round(x + 80), y: round(y) }, bend: 0,
+      }];
+    });
+    get().select({ kind: "connector", id });
+  },
+
+  detachConnectorEnd: (id, end, x, y) => {
+    get().applyChange((board) => {
+      const c = board.connectors?.find((item) => item.id === id);
+      if (!c) return;
+      if (end === "from") { c.from = ""; c.fromPoint = { x: round(x), y: round(y) }; }
+      else { c.to = ""; c.toPoint = { x: round(x), y: round(y) }; }
+    });
+  },
+
+  setConnectorBend: (id, bend) => {
+    get().applyChange((board) => {
+      const c = board.connectors?.find((item) => item.id === id);
+      if (c) c.bend = round(clamp(bend, -2000, 2000));
+    });
+  },
+
   addConnector: (fromId, fromSide, toId, toSide) => {
     const state = get();
     if (!state.doc || fromId === toId) return "invalid";
@@ -1227,6 +1269,10 @@ export const useWorkspace = create<StoreState>((set, get) => ({
       const connector = (board.connectors ?? []).find((c) => c.id === connectorId);
       if (!connector) return;
       const from = connector.from;
+      const point = connector.fromPoint;
+      connector.fromPoint = connector.toPoint;
+      connector.toPoint = point;
+      if (connector.bend !== undefined) connector.bend = -connector.bend;
       const fromSide = connector.fromSide ?? "right";
       connector.from = connector.to;
       connector.fromSide = connector.toSide ?? "left";
@@ -1271,7 +1317,7 @@ export const useWorkspace = create<StoreState>((set, get) => ({
       (connector.toSide ?? "left") === nextToSide;
     if (unchanged) return "unchanged";
 
-    const duplicate = list.some(
+    const duplicate = Boolean(nextFrom && nextTo) && list.some(
       (c) =>
         c.id !== connectorId &&
         c.from === nextFrom &&
@@ -1288,6 +1334,7 @@ export const useWorkspace = create<StoreState>((set, get) => ({
       target.to = nextTo;
       target.fromSide = nextFromSide;
       target.toSide = nextToSide;
+      if (end === "from") delete target.fromPoint; else delete target.toPoint;
     });
     return "updated";
   },
@@ -1295,11 +1342,12 @@ export const useWorkspace = create<StoreState>((set, get) => ({
   deleteSelection: () => {
     const state = get();
     if (!state.doc) return;
-    const totalBatch = state.selectedCardIds.length + state.selectedColumnIds.length;
+    const totalBatch = state.selectedCardIds.length + state.selectedColumnIds.length + state.selectedConnectorIds.length;
     if (totalBatch > 1) {
       const board = currentBoard(state.doc.root, state.pathIds);
       const cardIds = new Set(state.selectedCardIds);
       const colIds = new Set(state.selectedColumnIds);
+      const lineIds = new Set(state.selectedConnectorIds);
       const removedCardIds = new Set<string>(cardIds);
       for (const col of board.columns) {
         if (colIds.has(col.id)) {
@@ -1316,11 +1364,11 @@ export const useWorkspace = create<StoreState>((set, get) => ({
         }
         if (current.connectors && current.connectors.length > 0) {
           current.connectors = current.connectors.filter(
-            (c) => !removedCardIds.has(c.from) && !removedCardIds.has(c.to),
+            (c) => !lineIds.has(c.id) && !removedCardIds.has(c.from) && !removedCardIds.has(c.to),
           );
         }
       });
-      set({ selection: null, selectedCardIds: [], selectedColumnIds: [], editBase: null });
+      set({ selection: null, selectedCardIds: [], selectedColumnIds: [], selectedConnectorIds: [], editBase: null });
       state.showToast(`已删除 ${totalBatch} 个项目 · Ctrl+Z 撤销`);
       return;
     }
@@ -1382,7 +1430,7 @@ export const useWorkspace = create<StoreState>((set, get) => ({
       removed = true;
       message = "已删除连线 · Ctrl+Z 撤销";
     }
-    set({ selection: null, selectedCardIds: [], selectedColumnIds: [], editBase: null });
+    set({ selection: null, selectedCardIds: [], selectedColumnIds: [], selectedConnectorIds: [], editBase: null });
     if (removed) state.showToast(message);
   },
 
@@ -1469,7 +1517,7 @@ export const useWorkspace = create<StoreState>((set, get) => ({
       history: { past, future: [before, ...state.history.future].slice(0, 60) },
       selection: null,
       selectedCardIds: [],
-      selectedColumnIds: [],
+      selectedColumnIds: [], selectedConnectorIds: [],
       editBase: null,
       focusRequest: null,
       saveStatus: "saving",
@@ -1496,7 +1544,7 @@ export const useWorkspace = create<StoreState>((set, get) => ({
       history: { past: [...state.history.past, before].slice(-60), future: rest },
       selection: null,
       selectedCardIds: [],
-      selectedColumnIds: [],
+      selectedColumnIds: [], selectedConnectorIds: [],
       editBase: null,
       focusRequest: null,
       saveStatus: "saving",

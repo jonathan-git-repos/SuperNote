@@ -210,25 +210,29 @@ export function ConnectHandles() {
 
 function NoteCardView({ card, columnId }: { card: NoteCard; columnId?: string }) {
   const bodyRef = useRef<HTMLDivElement>(null);
+  const [editing, setEditing] = useState(false);
   const focusRequest = useWorkspace(selectFocusRequest);
-
   useEffect(() => {
-    if (focusRequest?.cardId !== card.id || !bodyRef.current) return;
+    if (focusRequest?.cardId === card.id) useWorkspace.getState().clearFocus();
+  }, [focusRequest, card.id]);
+  useEffect(() => {
+    if (!editing || !bodyRef.current) return;
     bodyRef.current.focus();
     placeCaretAtEnd(bodyRef.current);
-    useWorkspace.getState().clearFocus();
-  }, [focusRequest, card.id]);
+  }, [editing]);
 
   const st = useWorkspace.getState;
   return (
     <Editable
       ref={bodyRef}
       className="card-body note-body"
+      editable={editing}
+      onDoubleClick={() => setEditing(true)}
       value={noteText(card)}
       placeholder="写点什么…"
       ariaLabel="便签正文"
       onFocus={() => st().beginEdit()}
-      onBlur={() => st().endEdit()}
+      onBlur={() => { st().endEdit(); setEditing(false); }}
       onCommit={(value) =>
         st().updateCard(card.id, columnId, (c) => {
           if (c.type !== "note") return;
@@ -738,7 +742,7 @@ export function CardView({ card, columnId, free }: CardViewProps) {
       data-card-type={card.type}
       onDoubleClick={handleDoubleClick}
     >
-      <ConnectHandles />
+
       <div className="card-content">
         {card.type === "note" && <NoteCardView card={card} columnId={columnId} />}
         {card.type === "calendar" && <CalendarCardView card={card} columnId={columnId} />}
