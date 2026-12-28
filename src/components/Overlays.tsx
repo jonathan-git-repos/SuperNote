@@ -234,9 +234,9 @@ export function FolderIconDialog({
     <DialogShell onClose={onClose} className="folder-icon-dialog" width={756}>
       <div className="folder-icon-body">
         <div className="folder-icon-heading">
-          <h2>{tr("Change folder icon", "给文件夹换个图标")}</h2>
+          <h2>{tr("Change board icon", "给文件夹换个图标")}</h2>
           <p className="dialog-desc">
-            {tr("Choose from 160 icons in 10 categories or use an image. Your folder name and contents stay the same.", "160 个内置图标分成 10 大类；也可以选一张自己的图片当图标。名字和里面的内容都不会变。")}
+            {tr("Choose from 160 icons in 10 categories or use an image. Your board name and contents stay the same.", "160 个内置图标分成 10 大类；也可以选一张自己的图片当图标。名字和里面的内容都不会变。")}
           </p>
         </div>
         <div className="folder-icon-layout">

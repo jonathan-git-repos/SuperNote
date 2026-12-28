@@ -82,7 +82,7 @@ export function createBoardNode(title = tr("Untitled board", "未命名画板"),
   return { id: uid("root"), title, color, columns: [], freeCards: [] };
 }
 
-export function createFolder(title = tr("New folder", "新建文件夹"), board?: BoardNode, color: CardColor = "white"): FolderCard {
+export function createFolder(title = tr("Board", "新建文件夹"), board?: BoardNode, color: CardColor = "white"): FolderCard {
   return {
     id: uid("folder"),
     type: "folder",
@@ -93,7 +93,7 @@ export function createFolder(title = tr("New folder", "新建文件夹"), board?
 }
 
 export function createColumn(
-  title = tr("New group", "新分组"),
+  title = tr("New column", "新分组"),
   cards: Card[] = [],
   tone: ColumnTone = "plain",
   pos?: { x?: number; y?: number; width?: number },
@@ -167,13 +167,13 @@ export function countDirectCards(board: BoardNode): number {
 }
 
 export function formatBoardStats(board: BoardNode): string {
-  if (board.columns.length > 0) return (isChinese() ? `${board.columns.length} 个分组 · ${countDirectCards(board)} 张卡片` : `Groups: ${board.columns.length} · Cards: ${countDirectCards(board)}`);
+  if (board.columns.length > 0) return (isChinese() ? `${board.columns.length} 个分组 · ${countDirectCards(board)} 张卡片` : `Columns: ${board.columns.length} · Cards: ${countDirectCards(board)}`);
   if (board.freeCards.length > 0) return (isChinese() ? `${board.freeCards.length} 张卡片 · 自由画布` : `Cards: ${board.freeCards.length} · Free canvas`);
   return tr("Empty canvas", "空白画布");
 }
 
 export function formatSummary(summary: BoardSummary): string {
-  if (summary.columns > 0) return (isChinese() ? `${summary.columns} 个分组 · ${summary.cards} 张卡片` : `Groups: ${summary.columns} · Cards: ${summary.cards}`);
+  if (summary.columns > 0) return (isChinese() ? `${summary.columns} 个分组 · ${summary.cards} 张卡片` : `Columns: ${summary.columns} · Cards: ${summary.cards}`);
   if (summary.cards > 0) return (isChinese() ? `${summary.cards} 张卡片 · 自由画布` : `Cards: ${summary.cards} · Free canvas`);
   return tr("Empty canvas", "空白画布");
 }

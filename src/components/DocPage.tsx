@@ -505,7 +505,7 @@ export function DocPage({ card, columnId }: { card: DocCard; columnId?: string }
             /* ignore */
           }
         }
-        void st().flushSave().then(() => st().showToast(tr("Note saved", "笔记已保存")));
+        void st().flushSave().then(() => st().showToast(tr("Document saved", "笔记已保存")));
       } else if (key === "\\") {
         event.preventDefault();
         updatePrefs({ outlineOpen: !prefs.outlineOpen });
@@ -730,7 +730,7 @@ export function DocPage({ card, columnId }: { card: DocCard; columnId?: string }
       setDragOver(false);
       const files = Array.from(event.dataTransfer?.files || []).filter(isImageFile);
       if (files.length === 0) {
-        useWorkspace.getState().showToast(tr("Only PNG, JPG, GIF, WebP, SVG, BMP and AVIF images can be dropped into notes.", "只能把图片文件（png / jpg / gif / webp / svg / bmp / avif）拖进笔记"));
+        useWorkspace.getState().showToast(tr("Only PNG, JPG, GIF, WebP, SVG, BMP and AVIF images can be dropped into documents.", "只能把图片文件（png / jpg / gif / webp / svg / bmp / avif）拖进笔记"));
         return;
       }
       void insertImageFiles(files, { x: event.clientX, y: event.clientY });
@@ -892,7 +892,7 @@ export function DocPage({ card, columnId }: { card: DocCard; columnId?: string }
       ref={pageRef}
       className={`doc-page${dragOver ? " is-dragover" : ""}${prefs.wide ? " is-wide" : ""}${prefs.outlineOpen ? " has-outline" : ""}`}
       role="region"
-      aria-label={tr("Note: ", "笔记：") + (card.title || tr("Untitled note", "未命名笔记"))}
+      aria-label={tr("Document: ", "笔记：") + (card.title || tr("Untitled document", "未命名笔记"))}
       style={editorStyle}
     >
       <header className="doc-header">
@@ -902,7 +902,7 @@ export function DocPage({ card, columnId }: { card: DocCard; columnId?: string }
             <span>{tr("Back to board", "返回画板")}</span>
           </button>
           <span className={`doc-compact-title${showCompactTitle ? " is-visible" : ""}`}>
-            {card.title || tr("Untitled note", "未命名笔记")}
+            {card.title || tr("Untitled document", "未命名笔记")}
           </span>
         </div>
 
@@ -987,7 +987,7 @@ export function DocPage({ card, columnId }: { card: DocCard; columnId?: string }
           <button
             type="button"
             className="doc-ctrl-btn icon-only"
-            title={tr("Copy the entire note as Markdown", "复制整篇笔记的 Markdown")}
+            title={tr("Copy the entire document as Markdown", "复制整篇笔记的 Markdown")}
             aria-label={tr("Copy Markdown", "复制 Markdown")}
             onClick={() => void copyMarkdown()}
           >
@@ -1055,8 +1055,8 @@ export function DocPage({ card, columnId }: { card: DocCard; columnId?: string }
                 className="doc-cover-title"
                 type="text"
                 value={card.title}
-                placeholder={tr("Untitled note", "无标题笔记")}
-                aria-label={tr("Note title", "笔记标题")}
+                placeholder={tr("Untitled document", "无标题笔记")}
+                aria-label={tr("Document title", "笔记标题")}
                 spellCheck={false}
                 maxLength={80}
                 onChange={(event) => st().updateDoc(card.id, { title: event.target.value })}

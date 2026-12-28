@@ -28,7 +28,7 @@ const FOLDER_TITLE_MAX = 32;
 
 function FolderCardView({ card, columnId }: { card: FolderCard; columnId?: string }) {
   const custom = Boolean(!card.iconAsset && card.icon && card.icon !== "folder");
-  const displayTitle = card.title || tr("New folder", "新建文件夹");
+  const displayTitle = card.title || tr("Board", "新建文件夹");
   // Click the name once to rename it right in place (no dialog): the label turns into a small text
   // field with the current name selected. Enter / clicking elsewhere saves, Esc throws the change away.
   const [editing, setEditing] = useState(false);
@@ -96,7 +96,7 @@ function FolderCardView({ card, columnId }: { card: FolderCard; columnId?: strin
             value={draft}
             maxLength={FOLDER_TITLE_MAX}
             spellCheck={false}
-            aria-label={tr("Rename folder", "重命名文件夹")}
+            aria-label={tr("Rename board", "重命名文件夹")}
             title={tr("Enter or click away to save. Esc to cancel.", "回车或点击别处保存，Esc 取消")}
             onChange={(event) => setDraft(event.target.value)}
             onBlur={commit}
@@ -163,7 +163,7 @@ function DocCardView({ card, columnId }: { card: DocCard; columnId?: string }) {
       <div className="doc-card-head">
         <span className="doc-badge">
           <FileText size={12} />
-          <span>{tr("Note", "笔记")}</span>
+          <span>{tr("Document", "笔记")}</span>
         </span>
         <span className="doc-open-hint" aria-hidden="true">{tr("Double-click to open", "双击打开")}</span>
       </div>
@@ -171,9 +171,9 @@ function DocCardView({ card, columnId }: { card: DocCard; columnId?: string }) {
         ref={titleRef}
         className="card-title doc-title"
         value={card.title}
-        placeholder={tr("Untitled note", "未命名笔记")}
+        placeholder={tr("Untitled document", "未命名笔记")}
         singleLine
-        ariaLabel={tr("Note title", "笔记标题")}
+        ariaLabel={tr("Document title", "笔记标题")}
         onFocus={() => st().beginEdit()}
         onBlur={() => st().endEdit()}
         onCommit={(value) =>
@@ -231,7 +231,7 @@ function NoteCardView({ card, columnId }: { card: NoteCard; columnId?: string })
       onDoubleClick={() => setEditing(true)}
       value={noteText(card)}
       placeholder={tr("Write something…", "写点什么…")}
-      ariaLabel={tr("Sticky note text", "便签正文")}
+      ariaLabel={tr("Note text", "便签正文")}
       onFocus={() => st().beginEdit()}
       onBlur={() => { st().endEdit(); setEditing(false); }}
       onCommit={(value) =>

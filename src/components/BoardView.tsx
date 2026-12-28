@@ -135,19 +135,19 @@ export function BoardView() {
     const items: MenuItemDef[] = [];
     if (card.type === "doc") {
       items.push({
-        label: tr("Open note", "打开笔记页面"),
+        label: tr("Open document", "打开笔记页面"),
         icon: <FileText size={15} />,
         onClick: () => st().openDoc(card.id),
       });
     }
     if (card.type === "folder") {
       items.push({
-        label: tr("Open sub-board", "打开文件夹画板"),
+        label: tr("Open board", "打开文件夹画板"),
         icon: <FolderOpen size={15} />,
         onClick: () => st().enterFolder(card.id),
       });
       items.push({
-        label: tr("Rename folder…", "重命名文件夹…"),
+        label: tr("Rename board…", "重命名文件夹…"),
         icon: <Pencil size={15} />,
         onClick: () => setRenameFolder({ cardId: card.id, columnId, initial: card.title }),
       });
@@ -207,12 +207,12 @@ export function BoardView() {
       });
     }
     items.push({
-      label: isFolder ? tr("Duplicate folder", "复制文件夹") : tr("Duplicate card", "复制卡片"),
+      label: isFolder ? tr("Duplicate board", "复制文件夹") : tr("Duplicate card", "复制卡片"),
       icon: <Copy size={15} />,
       onClick: () => st().duplicateCard(card.id, columnId),
     });
     items.push({
-      label: isFolder ? tr("Delete folder", "删除文件夹") : tr("Delete card", "删除卡片"),
+      label: isFolder ? tr("Delete board", "删除文件夹") : tr("Delete card", "删除卡片"),
       icon: <Trash2 size={15} />,
       danger: true,
       onClick: () => {
@@ -225,7 +225,7 @@ export function BoardView() {
         x={menu?.x ?? 0}
         y={menu?.y ?? 0}
         colorGroup={{
-          title: isFolder ? tr("Folder color", "文件夹颜色") : tr("Card color", "卡片颜色"),
+          title: isFolder ? tr("Board color", "文件夹颜色") : tr("Card color", "卡片颜色"),
           options: CARD_COLORS,
           current: card.color,
           onPick: (id) =>
@@ -314,7 +314,7 @@ export function BoardView() {
               onClick: () => st().reverseConnector(menuConnector.id),
             },
             {
-              label: tr("Delete connector", "删除连线"),
+              label: tr("Delete line", "删除连线"),
               icon: <Trash2 size={15} />,
               danger: true,
               onClick: () => {
@@ -332,7 +332,7 @@ export function BoardView() {
           x={menu.x}
           y={menu.y}
           colorGroup={{
-            title: tr("Group color", "分组色调"),
+            title: tr("Column color", "分组色调"),
             options: COLUMN_TONES,
             current: menuColumn.tone,
             onPick: (id) =>
@@ -343,12 +343,12 @@ export function BoardView() {
           }}
           items={[
             {
-              label: menuColumn.collapsed ? tr("Expand group", "展开分组") : tr("Collapse group", "折叠分组"),
+              label: menuColumn.collapsed ? tr("Expand column", "展开分组") : tr("Collapse column", "折叠分组"),
               icon: <Pencil size={15} />,
               onClick: () => st().toggleColumnCollapsed(menuColumn.id),
             },
             {
-              label: tr("Delete group", "删除分组"),
+              label: tr("Delete column", "删除分组"),
               icon: <Trash2 size={15} />,
               danger: true,
               onClick: () => {
@@ -378,7 +378,7 @@ export function BoardView() {
             st().updateCard(iconFolder.cardId, iconFolder.columnId, (c) => {
               if (c.type === "folder") c.iconAsset = asset; // built-in icon stays as fallback
             });
-            st().showToast(tr("Folder icon updated", "已把这张图片设为文件夹图标"));
+            st().showToast(tr("Board icon updated", "已把这张图片设为文件夹图标"));
           }}
           onRemoveImage={() => {
             st().updateCard(iconFolder.cardId, iconFolder.columnId, (c) => {
@@ -391,10 +391,10 @@ export function BoardView() {
 
       {renameFolder && (
         <RenameDialog
-          title={tr("Rename folder", "重命名文件夹画板")}
-          description={tr("Only the folder name changes. Double-click its icon to open the board inside.", "只会修改文件夹图标旁边的名字，里面的内容不受影响。之后也可以双击进入它。")}
+          title={tr("Rename board", "重命名文件夹画板")}
+          description={tr("Renaming this board keeps its contents intact.", "只会修改文件夹图标旁边的名字，里面的内容不受影响。之后也可以双击进入它。")}
           initial={renameFolder.initial}
-          placeholder={tr("Folder name", "文件夹名称")}
+          placeholder={tr("Board name", "文件夹名称")}
           confirmLabel={tr("Save name", "保存名称")}
           maxLength={32}
           onClose={() => setRenameFolder(null)}

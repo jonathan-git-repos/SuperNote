@@ -2,9 +2,9 @@
 
 **English** · [简体中文](README.zh-CN.md)
 
-SuperNote is a local-first visual notebook for Windows. Arrange notes, images, links and checklists on a canvas. Connect ideas with arrows, open folders as sub-boards and plan each day on a calendar. Your work lives in a folder on your computer. No account is required.
+SuperNote is a local-first visual notebook for Windows. Arrange notes, images, links and checklists on a canvas. Connect ideas with arrows, nest boards inside other boards and plan each day on a calendar. Your work lives in a folder on your computer. No account is required.
 
-![A travel journal board with an original Mount Fuji cover, an editorial group, a production calendar and a print checklist](docs/images/field-journal.png)
+![A travel journal board with an original Mount Fuji cover, an editorial column, a production calendar and a print checklist](docs/images/field-journal.png)
 
 *Postcards from Japan* brings a cover design, a draft and a shot list onto one board. Double-click the draft to open the full Markdown editor, then return to the board to see what still needs a photo.
 
@@ -26,25 +26,25 @@ The first install downloads Electron. For development, `npm run dev` starts Vite
 
 ## Build a board
 
-- **Sticky notes** — Double-click empty space to create one. Drag to move it, or double-click the text to edit and select it. A sticky note needs no title.
-- **Images and links** — Paste a screenshot with Ctrl+V or drag files from Explorer. Drag the lower-right corner of an image to scale it proportionally. Sticky notes can be resized freely. Give link cards a cover and a description.
-- **Notes and checklists** — Open a note to write with headings, tables, images, code and math. Ctrl+/ switches between visual editing and Markdown source. Long to-do items wrap automatically. Enter adds the next item.
-- **Groups and folders** — Drag cards into a group to keep them together. Double-click a folder to open its own canvas. Right-click its icon to choose a built-in symbol or an image.
+- **Notes** — Double-click empty space to create one. Drag to move it, or double-click the text to edit and select it. A note needs no title.
+- **Images and links** — Paste a screenshot with Ctrl+V or drag files from Explorer. Drag the lower-right corner of an image to scale it proportionally. Notes can be resized freely. Give link cards a cover and a description.
+- **Documents and checklists** — Open a document to write with headings, tables, images, code and math. Ctrl+/ switches between visual editing and Markdown source. Long to-do items wrap automatically. Enter adds the next item.
+- **Columns and boards** — Drag cards into a column to keep them together. Double-click a board icon to open its own canvas. Right-click its icon to choose a built-in symbol or an image.
 - **Layout** — Objects snap to nearby edges and centers. Hold Alt to move freely. Drag over empty space to select several objects and use the selection toolbar to align, distribute or arrange them in a grid. Settings offers light and dark themes and solid or dotted backgrounds.
 
 ### Map a podcast episode
 
 ![A dark board connecting field recordings, interviews and reading to a podcast episode and its three outputs](docs/images/podcast-studio.png)
 
-Each folder in *Field Notes* opens a separate board. The arrows show how recordings, interviews and reading feed into episode 08, then branch into editing, artwork and show notes.
+Each icon in *Field Notes* opens a separate board. The arrows show how recordings, interviews and reading feed into episode 08, then branch into editing, artwork and show notes.
 
-Click or drag **Connect** on the left toolbar. Drag either end onto an object, then pull the middle point to bend the line. It snaps straight near the center. Right-click to change the color, weight, style or direction.
+Click or drag **Line** on the left toolbar. Drag either end onto an object, then pull the middle point to bend the line. It snaps straight near the center. Right-click to change the color, weight, style or direction.
 
 ### Plan a shoot
 
 ![The daily editor for December 18 with a timed plan and a three-item shot checklist](docs/images/day-plan.png)
 
-Drag **Calendar** onto the board or into a group. Click a date to write and check off tasks in place. A dot marks each day with an entry. Each calendar keeps its own plans, so the shoot schedule and the publishing schedule can share a board.
+Drag **Calendar** onto the board or into a column. Click a date to write and check off tasks in place. A dot marks each day with an entry. Each calendar keeps its own plans, so the shoot schedule and the publishing schedule can share a board.
 
 Use **Ctrl+2** for a heading, **Ctrl+B** for bold, and **Ctrl+Shift+7**, **8** or **9** for numbered lists, bullets or tasks. **Ctrl+PageUp / PageDown** changes the day. **Esc** or **Ctrl+Enter** returns to the month.
 
@@ -77,7 +77,7 @@ workspace/
         └── board.json
 ```
 
-Board JSON stores cards, connectors, calendar entries and the view. Long notes are Markdown files. Choose a writable folder in Settings. Location precedence is `SUPERNOTE_WORKSPACE`, legacy `MILA_WORKSPACE`, your chosen folder, then the default. Preferences are stored in the system user profile.
+Board JSON stores cards, lines, calendar entries and the view. Documents are Markdown files. Choose a writable folder in Settings. Location precedence is `SUPERNOTE_WORKSPACE`, legacy `MILA_WORKSPACE`, your chosen folder, then the default. Preferences are stored in the system user profile.
 
 **Back up the entire workspace** outside the application folder before reinstalling, moving or cleaning the project. Close SuperNote before copying or editing files externally. Autosave can overwrite outside changes. Keep unrelated folders out of board directories because cleanup may move them to the trash. The default workspace is excluded from Git and packaged builds. Keep custom workspaces outside the repository.
 

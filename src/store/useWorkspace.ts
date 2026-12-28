@@ -273,7 +273,7 @@ export function createToolCard(type: ToolCardType, asset = ""): { card: Card; fo
     case "link":
       return { card: createLink("", "", "", "white"), focusField: "url" };
     case "folder":
-      return { card: createFolder(tr("New folder", "新建文件夹"), undefined, "white"), focusField: null };
+      return { card: createFolder(tr("Board", "新建文件夹"), undefined, "white"), focusField: null };
     case "doc":
       return { card: createDoc("", "", "white"), focusField: "title" };
     case "image":
@@ -901,8 +901,8 @@ export const useWorkspace = create<StoreState>((set, get) => ({
     });
     set({ selection: { kind: "card", id: card.id } });
     if (focusField) state.requestFocus(card.id, focusField);
-    if (type === "folder") state.showToast(tr("Folder created. Click the name to rename it or double-click the icon to open it.", "已新建文件夹 · 点击名字可重命名，双击图标进入"));
-    if (type === "doc") state.showToast(tr("Note created. Double-click to open the Markdown editor.", "已新建笔记 · 双击卡片打开笔记页面（Markdown / 图片 / 公式）"));
+    if (type === "folder") state.showToast(tr("Board created. Click the name to rename it or double-click the icon to open it.", "已新建文件夹 · 点击名字可重命名，双击图标进入"));
+    if (type === "doc") state.showToast(tr("Document created. Double-click to open the Markdown editor.", "已新建笔记 · 双击卡片打开笔记页面（Markdown / 图片 / 公式）"));
   },
 
   addFreeCardAt: async (type, worldX, worldY, presetAsset) => {
@@ -917,8 +917,8 @@ export const useWorkspace = create<StoreState>((set, get) => ({
     });
     set({ selection: { kind: "card", id: card.id } });
     if (focusField) state.requestFocus(card.id, focusField);
-    if (type === "folder") state.showToast(tr("Folder created. Click the name to rename it or double-click the icon to open it.", "已新建文件夹 · 点击名字可重命名，双击图标进入"));
-    if (type === "doc") state.showToast(tr("Note created. Double-click to open the Markdown editor.", "已新建笔记 · 双击卡片打开笔记页面（Markdown / 图片 / 公式）"));
+    if (type === "folder") state.showToast(tr("Board created. Click the name to rename it or double-click the icon to open it.", "已新建文件夹 · 点击名字可重命名，双击图标进入"));
+    if (type === "doc") state.showToast(tr("Document created. Double-click to open the Markdown editor.", "已新建笔记 · 双击卡片打开笔记页面（Markdown / 图片 / 公式）"));
   },
 
   addCardToColumn: async (columnId, type, index, presetAsset) => {
@@ -937,8 +937,8 @@ export const useWorkspace = create<StoreState>((set, get) => ({
     });
     set({ selection: { kind: "card", id: card.id, columnId } });
     if (focusField) state.requestFocus(card.id, focusField);
-    if (type === "folder") state.showToast(tr("Folder created. Click the name to rename it or double-click the icon to open it.", "已新建文件夹 · 点击名字可重命名，双击图标进入"));
-    if (type === "doc") state.showToast(tr("Note created. Double-click to open the Markdown editor.", "已新建笔记 · 双击卡片打开笔记页面（Markdown / 图片 / 公式）"));
+    if (type === "folder") state.showToast(tr("Board created. Click the name to rename it or double-click the icon to open it.", "已新建文件夹 · 点击名字可重命名，双击图标进入"));
+    if (type === "doc") state.showToast(tr("Document created. Double-click to open the Markdown editor.", "已新建笔记 · 双击卡片打开笔记页面（Markdown / 图片 / 公式）"));
   },
 
   addColumnAt: (worldX, worldY, positioned) => {
@@ -950,7 +950,7 @@ export const useWorkspace = create<StoreState>((set, get) => ({
       { id: "new-column", x: round(worldX - 28), y: round(worldY - 20), width: COLUMN_WIDTH },
       board.columns.map((c) => ({ id: c.id, x: c.x, y: c.y, width: COLUMN_WIDTH })),
     );
-    const column = createColumn(tr("New group", "新分组"), [], "plain", {
+    const column = createColumn(tr("New column", "新分组"), [], "plain", {
       x: snap.x,
       y: snap.y,
       width: COLUMN_WIDTH,
@@ -967,7 +967,7 @@ export const useWorkspace = create<StoreState>((set, get) => ({
     const board = currentBoard(state.doc.root, state.pathIds);
     const maxRight = board.columns.length > 0 ? Math.max(...board.columns.map((c) => c.x + COLUMN_WIDTH)) + 18 : 0;
     const top = board.columns.length > 0 ? topColumnY(board) : 0;
-    const column = createColumn(tr("New group", "新分组"), [], "plain", { x: maxRight, y: top, width: COLUMN_WIDTH });
+    const column = createColumn(tr("New column", "新分组"), [], "plain", { x: maxRight, y: top, width: COLUMN_WIDTH });
     state.applyChange((current) => {
       current.columns.push(column);
     });
@@ -1408,7 +1408,7 @@ export const useWorkspace = create<StoreState>((set, get) => ({
         }
       });
       removed = true;
-      message = isFolder ? tr("Folder and contents deleted · Ctrl+Z to undo", "已删除文件夹画板及其中内容 · Ctrl+Z 撤销") : tr("Card deleted · Ctrl+Z to undo", "已删除卡片 · Ctrl+Z 撤销");
+      message = isFolder ? tr("Board and contents deleted · Ctrl+Z to undo", "已删除文件夹画板及其中内容 · Ctrl+Z 撤销") : tr("Card deleted · Ctrl+Z to undo", "已删除卡片 · Ctrl+Z 撤销");
     } else if (selection.kind === "column") {
       const col = board.columns.find((c) => c.id === selection.id);
       if (!col) {
@@ -1416,7 +1416,7 @@ export const useWorkspace = create<StoreState>((set, get) => ({
         return;
       }
       const removedCardIds = new Set<string>([col.id, ...col.cards.map((c) => c.id)]);
-      message = col.cards.length > 0 ? (isChinese() ? `已删除分组及其中 ${col.cards.length} 张卡片 · Ctrl+Z 撤销` : `Group deleted with ${col.cards.length} cards · Ctrl+Z to undo`) : tr("Group deleted · Ctrl+Z to undo", "已删除分组 · Ctrl+Z 撤销");
+      message = col.cards.length > 0 ? (isChinese() ? `已删除分组及其中 ${col.cards.length} 张卡片 · Ctrl+Z 撤销` : `Column deleted with ${col.cards.length} cards · Ctrl+Z to undo`) : tr("Column deleted · Ctrl+Z to undo", "已删除分组 · Ctrl+Z 撤销");
       state.applyChange((current) => {
         current.columns = current.columns.filter((c) => c.id !== selection.id);
         if (current.connectors && current.connectors.length > 0) {
@@ -1436,7 +1436,7 @@ export const useWorkspace = create<StoreState>((set, get) => ({
         current.connectors = (current.connectors ?? []).filter((c) => c.id !== selection.id);
       });
       removed = true;
-      message = tr("Connector deleted · Ctrl+Z to undo", "已删除连线 · Ctrl+Z 撤销");
+      message = tr("Line deleted · Ctrl+Z to undo", "已删除连线 · Ctrl+Z 撤销");
     }
     set({ selection: null, selectedCardIds: [], selectedColumnIds: [], selectedConnectorIds: [], editBase: null });
     if (removed) state.showToast(message);
@@ -1467,7 +1467,7 @@ export const useWorkspace = create<StoreState>((set, get) => ({
       });
       set({ selection: { kind: "card", id: copy.id } });
     }
-    state.showToast(copy.type === "folder" ? tr("Folder duplicated", "已复制文件夹画板") : tr("Card duplicated", "已复制卡片"));
+    state.showToast(copy.type === "folder" ? tr("Board duplicated", "已复制文件夹画板") : tr("Card duplicated", "已复制卡片"));
   },
 
   chooseImageForCard: async (cardId, _columnId) => {

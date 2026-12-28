@@ -372,6 +372,11 @@ body {
   z-index: 40;
 }
 
+html:lang(en) .toolbar-tools .tool-btn {
+  width: 58px;
+  padding-inline: 0;
+}
+
 .toolbar-tools {
   gap: 3px;
 }

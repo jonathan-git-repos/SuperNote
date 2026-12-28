@@ -961,7 +961,7 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
       cleanup();
       if (!chosen) return; // released away from every connection point: cancel
       const result = useWorkspace.getState().addConnector(endpointId, side, chosen.cardId, chosen.side);
-      if (result === "exists") useWorkspace.getState().showToast(tr("An identical connector exists. Try reversing its direction.", "这组完全相同的连线已经存在了 · 可以换个边缘圆点或反向连一条"));
+      if (result === "exists") useWorkspace.getState().showToast(tr("An identical line exists. Try reversing its direction.", "这组完全相同的连线已经存在了 · 可以换个边缘圆点或反向连一条"));
     };
     const onCancel = (): void => cleanup();
     const onKey = (ev: KeyboardEvent): void => {
@@ -1054,7 +1054,7 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
       if (!moved) return;
       if (chosen) {
         const result = useWorkspace.getState().moveConnectorEndpoint(connectorId, end, chosen.cardId, chosen.side);
-        if (result === "exists") useWorkspace.getState().showToast(tr("This connector already exists", "这组连线已经存在"));
+        if (result === "exists") useWorkspace.getState().showToast(tr("This line already exists", "这组连线已经存在"));
       } else useWorkspace.getState().detachConnectorEnd(connectorId, end,
         (last.x - rect.left - cam.x) / cam.zoom, (last.y - rect.top - cam.y) / cam.zoom);
     };
@@ -1914,7 +1914,7 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
 
       {isEmpty && (
         <div className="empty-hint" aria-hidden="true">
-          {tr("Double-click to add a sticky note or drag a tool onto the canvas.", "双击空白处新建便签，或从左侧把工具拖到画布上")}
+          {tr("Double-click to add a note or drag a tool onto the canvas.", "双击空白处新建便签，或从左侧把工具拖到画布上")}
         </div>
       )}
 

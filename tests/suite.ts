@@ -301,7 +301,7 @@ test("normalizeBoardDoc repairs older/partial board files", () => {
 test("formatSummary describes empty, free and column boards", () => {
   const base = { id: "", title: "", color: "sky" as const, createdAt: 0, updatedAt: 0 };
   eq(formatSummary({ ...base, columns: 0, cards: 0 }), "Empty canvas");
-  eq(formatSummary({ ...base, columns: 2, cards: 5 }), "Groups: 2 · Cards: 5");
+  eq(formatSummary({ ...base, columns: 2, cards: 5 }), "Columns: 2 · Cards: 5");
   eq(formatSummary({ ...base, columns: 0, cards: 3 }), "Cards: 3 · Free canvas");
 });
 
@@ -881,7 +881,7 @@ test("selecting a connector and deleting it is undoable; reverseConnector swaps 
   state().deleteSelection();
   eq(board().connectors ?? [], []);
   eq(state().selection, null);
-  eq(state().toast?.message.includes("Connector deleted"), true);
+  eq(state().toast?.message.includes("Line deleted"), true);
   state().undo();
   eq((board().connectors ?? []).length, 1);
   eq((board().connectors ?? [])[0].id, connectorId);
@@ -1225,7 +1225,7 @@ test("renaming a folder card updates its inner board title and is one undo step"
   eq(state().history.past.length, before + 1);
   state().undo();
   const reverted = board().freeCards[0].card as FolderCard;
-  eq([reverted.title, reverted.board.title], ["New folder", "New folder"]);
+  eq([reverted.title, reverted.board.title], ["Board", "Board"]);
   state().redo();
   eq([(board().freeCards[0].card as FolderCard).title, (board().freeCards[0].card as FolderCard).board.title], ["设计资料", "设计资料"]);
 
@@ -1303,7 +1303,7 @@ test("addColumnAt creates a column at the drop point without moving the camera",
   state().addColumnAt(700.2, 300.8);
   const col = board().columns[0];
   eq([col.x, col.y, col.width, col.cards.length], [672.2, 280.8, COLUMN_WIDTH, 0]);
-  eq(col.title, "New group");
+  eq(col.title, "New column");
   eq(state().selection, { kind: "column", id: col.id });
   eq(state().doc?.view, undefined);
   eq(state().history.past.length, 1);
@@ -1335,7 +1335,7 @@ test("addCardToColumn with an index inserts at that slot (clamped to the list)",
 
   // A folder dropped into a column keeps the neutral tile colour.
   eq((board().columns[0].cards[0] as FolderCard).color, "white");
-  eq(state().toast?.message.includes("Folder created"), true);
+  eq(state().toast?.message.includes("Board created"), true);
 });
 
 test("addCardToColumn with an image asks for a file; cancelling inserts nothing", async () => {

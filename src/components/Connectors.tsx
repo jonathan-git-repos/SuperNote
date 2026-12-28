@@ -736,7 +736,7 @@ export function ConnectorsLayer({
 
   return (
     <>
-    <svg className="connectors-layer" aria-label={tr("Connectors", "卡片连线")}>
+    <svg className="connectors-layer" aria-label={tr("Lines", "卡片连线")}>
       {geometry.map((g) => {
         const connector = connectors.find((c) => c.id === g.id);
         if (!connector) return null;
