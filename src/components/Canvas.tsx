@@ -228,6 +228,13 @@ function findConnectorSnap(
   return best;
 }
 
+// The system clipboard carries only a private format token. Board data stays in this window.
+const BOARD_CLIPBOARD = "application/x-supernote-selection";
+let copiedObjects: {
+  token: string; snapshot: BoardNode; workspace: string | undefined;
+  origin: Point; pastes: number;
+} | null = null;
+
 export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: CanvasProps) {
   const board = useWorkspace(selectCurrentBoard) as BoardNode | null;
   const camera = useWorkspace(selectCamera);
@@ -488,10 +495,10 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
     };
   }, []);
 
-  // Paste screenshots and other clipboard images onto the current board.
+  // Native clipboard events keep board objects, screenshots and text editing separate.
   // Text inputs and the full-page/day editors retain their own paste handling.
   useEffect(() => {
-    const onPaste = (event: ClipboardEvent): void => {
+    const onClipboard = (event: ClipboardEvent): void => {
       const state = useWorkspace.getState();
       const canvas = canvasRef.current;
       if (!canvas || !state.doc || state.view !== "board" || state.openDocId !== null ||
@@ -501,8 +508,39 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
       const editing = "input, textarea, [contenteditable='true'], .doc-page, .day-editor";
       if (target?.closest(editing) || active?.closest(editing)) return;
       const data = event.clipboardData;
+      if (!data || event.defaultPrevented) return;
+      const camera = selectCamera(state) ?? DEFAULT_CAMERA;
+      const origin = { x: (canvas.clientWidth / 2 - camera.x) / camera.zoom,
+        y: (canvas.clientHeight / 2 - camera.y) / camera.zoom };
+      if (event.type === "copy") {
+        const rect = canvas.getBoundingClientRect();
+        const snapshot = state.captureSelection(id => {
+          const el = findEndpointElement(canvas, id);
+          if (!el) return undefined;
+          const p = connectorCenter(el, rect);
+          return { x: (p.x - camera.x) / camera.zoom, y: (p.y - camera.y) / camera.zoom };
+        });
+        if (!snapshot) return;
+        const token = crypto.randomUUID();
+        data.setData(BOARD_CLIPBOARD, token);
+        event.preventDefault();
+        copiedObjects = { token, snapshot, workspace: state.info?.workspaceDir, origin, pastes: 0 };
+        state.showToast("已复制所选对象");
+        return;
+      }
+      if (copiedObjects && data.getData(BOARD_CLIPBOARD) === copiedObjects.token) {
+        event.preventDefault();
+        if (copiedObjects.workspace !== state.info?.workspaceDir) {
+          state.showToast("请在原工作区粘贴");
+          return;
+        }
+        const offset = 28 * ++copiedObjects.pastes;
+        state.pasteSelection(copiedObjects.snapshot, origin.x - copiedObjects.origin.x + offset,
+          origin.y - copiedObjects.origin.y + offset);
+        return;
+      }
       const api = window.mila;
-      if (!data || !api) return;
+      if (!api) return;
       const files = Array.from(data.files).filter((file) => file.type.startsWith("image/"));
       if (!files.length) return;
       event.preventDefault();
@@ -546,8 +584,12 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
           : "图片粘贴失败，请检查图片格式或大小");
       })();
     };
-    window.addEventListener("paste", onPaste);
-    return () => window.removeEventListener("paste", onPaste);
+    window.addEventListener("copy", onClipboard);
+    window.addEventListener("paste", onClipboard);
+    return () => {
+      window.removeEventListener("copy", onClipboard);
+      window.removeEventListener("paste", onClipboard);
+    };
   }, []);
 
   /* Wheel: pan; Ctrl/Cmd + wheel: zoom around pointer. */

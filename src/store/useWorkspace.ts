@@ -16,6 +16,7 @@ import type {
 } from "../types";
 import {
   clamp,
+  cloneBoardWithNewIds,
   cloneCardWithNewIds,
   COLUMN_WIDTH,
   createCalendar,
@@ -160,6 +161,8 @@ interface StoreState {
     lineUpdates?: Array<{ id: string; dx: number; dy: number }>,
   ) => void;
   batchSetColor: (color: CardColor) => void;
+  captureSelection: (center?: (id: string) => Connector["fromPoint"]) => BoardNode | null;
+  pasteSelection: (snapshot: BoardNode, dx: number, dy: number) => void;
   batchDuplicate: () => void;
   /** Move a card into a column at an index, or out onto the free canvas. Works for cards from either place. */
   moveCardTo: (
@@ -1054,80 +1057,71 @@ export const useWorkspace = create<StoreState>((set, get) => ({
     if (changed) state.showToast(`已更新 ${cardSet.size + colSet.size} 项配色`);
   },
 
-  batchDuplicate: () => {
+  captureSelection: (center) => {
+    const state = get();
+    if (!state.doc) return null;
+    const board = currentBoard(state.doc.root, state.pathIds);
+    const ids = new Set([...state.selectedCardIds, ...state.selectedColumnIds]);
+    const lines = new Set(state.selectedConnectorIds);
+    if (!ids.size && !lines.size && state.selection) {
+      if (state.selection.kind === "connector") lines.add(state.selection.id);
+      else ids.add(state.selection.id);
+    }
+    const freeCards = board.freeCards.filter(f => ids.has(f.card.id));
+    const columns = board.columns.filter(c => ids.has(c.id));
+    for (const col of columns) for (const card of col.cards) ids.add(card.id);
+    const connectors: Connector[] = [];
+    for (const line of board.connectors ?? []) {
+      if (!lines.has(line.id) && !(ids.has(line.from) && ids.has(line.to))) continue;
+      const copy = { ...line };
+      // An endpoint outside the selection becomes a free point at its original location.
+      if (line.from && !ids.has(line.from)) {
+        copy.from = "";
+        copy.fromPoint = center?.(line.from);
+      }
+      if (line.to && !ids.has(line.to)) {
+        copy.to = "";
+        copy.toPoint = center?.(line.to);
+      }
+      if ((copy.from || copy.fromPoint) && (copy.to || copy.toPoint)) connectors.push(copy);
+    }
+    if (!freeCards.length && !columns.length && !connectors.length) return null;
+    return structuredClone({ id: board.id, title: "", freeCards, columns, connectors });
+  },
+
+  pasteSelection: (snapshot, dx, dy) => {
     const state = get();
     if (!state.doc) return;
-    const board = currentBoard(state.doc.root, state.pathIds);
-    const cardSet = new Set(state.selectedCardIds);
-    const colSet = new Set(state.selectedColumnIds);
-    if (cardSet.size + colSet.size === 0) {
-      if (state.selection?.kind === "card") {
-        state.duplicateCard(state.selection.id, state.selection.columnId);
-      }
+    const copy = cloneBoardWithNewIds(snapshot);
+    const shift = (p: { x: number; y: number }) => {
+      p.x = round(p.x + dx);
+      p.y = round(p.y + dy);
+    };
+    copy.freeCards.forEach(shift);
+    copy.columns.forEach(shift);
+    const lines = copy.connectors ?? [];
+    for (const line of lines) {
+      if (line.fromPoint) shift(line.fromPoint);
+      if (line.toPoint) shift(line.toPoint);
+    }
+    state.applyChange(current => {
+      current.freeCards.push(...copy.freeCards);
+      current.columns.push(...copy.columns);
+      if (lines.length) (current.connectors ??= []).push(...lines);
+    });
+    state.setMultiSelection(copy.freeCards.map(f => f.card.id), copy.columns.map(c => c.id), lines.map(l => l.id));
+  },
+
+  batchDuplicate: () => {
+    const state = get();
+    if (state.selection?.kind === "card" && state.selection.columnId) {
+      state.duplicateCard(state.selection.id, state.selection.columnId);
       return;
     }
-    const idMap = new Map<string, string>();
-    const newFreeItems: Array<{ x: number; y: number; width: number; card: Card }> = [];
-    const newCols: Array<{
-      id: string;
-      title: string;
-      tone: ColumnTone;
-      x: number;
-      y: number;
-      width: number;
-      collapsed?: boolean;
-      cards: Card[];
-    }> = [];
-
-    for (const free of board.freeCards) {
-      if (!cardSet.has(free.card.id)) continue;
-      const copy = cloneCardWithNewIds(free.card);
-      idMap.set(free.card.id, copy.id);
-      const width = free.width || (copy.type === "folder" ? FOLDER_SIZE : NOTE_WIDTH);
-      newFreeItems.push(createFreeCard(copy, round(free.x + 28), round(free.y + 28), width));
-    }
-    for (const col of board.columns) {
-      if (!colSet.has(col.id)) continue;
-      const nextColId = uid("col");
-      idMap.set(col.id, nextColId);
-      const clonedCards = col.cards.map((c) => {
-        const copy = cloneCardWithNewIds(c);
-        idMap.set(c.id, copy.id);
-        return copy;
-      });
-      newCols.push({
-        ...col,
-        id: nextColId,
-        x: round(col.x + 28),
-        y: round(col.y + 28),
-        cards: clonedCards,
-      });
-    }
-    const newConnectors: Connector[] = (board.connectors ?? []).flatMap((conn) => {
-      const from = idMap.get(conn.from);
-      const to = idMap.get(conn.to);
-      if (!from || !to) return [];
-      return [{ ...conn, id: uid("line"), from, to }];
-    });
-
-    if (newFreeItems.length === 0 && newCols.length === 0) return;
-    state.applyChange((current) => {
-      current.freeCards.push(...newFreeItems);
-      current.columns.push(...newCols);
-      if (newConnectors.length > 0) {
-        current.connectors = [...(current.connectors ?? []), ...newConnectors];
-      }
-    });
-    const nextCardIds = newFreeItems.map((f) => f.card.id);
-    const nextColIds = newCols.map((c) => c.id);
-    const nextSel: Selection =
-      nextCardIds.length > 0
-        ? { kind: "card", id: nextCardIds[nextCardIds.length - 1] }
-        : nextColIds.length > 0
-          ? { kind: "column", id: nextColIds[nextColIds.length - 1] }
-          : null;
-    set({ selectedCardIds: nextCardIds, selectedColumnIds: nextColIds, selectedConnectorIds: [], selection: nextSel });
-    state.showToast(`已批量复制 ${nextCardIds.length + nextColIds.length} 项`);
+    const snapshot = state.captureSelection();
+    if (!snapshot) return;
+    state.pasteSelection(snapshot, 28, 28);
+    state.showToast("已复制所选对象");
   },
 
   moveCardTo: (cardId, target) => {

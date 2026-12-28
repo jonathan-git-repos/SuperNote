@@ -345,7 +345,7 @@ export function Toolbar({ toolSnap }: { toolSnap: React.RefObject<ToolSnap | nul
             <li><b>右键文件夹 → 更换图标</b>：160 个内置图标分成 10 大类，也可以用自己的图片当图标</li>
             <li><b>右键</b>卡片 / 分组：换颜色、复制、重命名、删除</li>
             <li><b>对象自动对齐</b>：拖动对象靠近其他对象时会自动吸附对齐（按住 <b>Alt</b> 暂时关闭吸附）</li>
-            <li><b>直接左键拖空白处框选</b>（也支持 <b>Ctrl / Shift + 单击</b> 加选、<b>Ctrl+A</b> 全选）：可同时选中多个文件夹、卡片与分组，进行<b>批量拖动、等距排列、网格排版、批量换色、批量复制 (Ctrl+D) 与批量删除 (Delete)</b></li>
+            <li><b>直接左键拖空白处框选</b>（也支持 <b>Ctrl / Shift + 单击</b> 加选、<b>Ctrl+A</b> 全选）：可同时选中多个文件夹、卡片与分组，进行<b>批量拖动、等距排列、网格排版、批量换色、复制粘贴 (Ctrl+C / Ctrl+V)、快速复制 (Ctrl+D) 与批量删除 (Delete)</b></li>
             <li><b>Delete</b> 删除选中，<b>Ctrl+Z</b> 撤销，方向键微调位置</li>
             <li><b>右键拖动 / 中键拖动 / 空格 + 左键拖动</b>：平移画布</li>
             <li><b>滚轮</b>平移，<b>Ctrl + 滚轮</b> 缩放画布；<b>Ctrl + +/-</b> 调整整个界面缩放，<b>Ctrl + 0</b> 恢复 100%</li>

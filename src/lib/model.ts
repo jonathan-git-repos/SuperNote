@@ -210,10 +210,10 @@ function cloneBoardInternal(board: BoardNode, idMap: Map<string, string>): Board
   }));
   // All cards of this board are cloned above, so both endpoints can be looked up in the map.
   const connectors = (board.connectors ?? []).flatMap((connector) => {
-    const from = idMap.get(connector.from);
-    const to = idMap.get(connector.to);
-    if (!from || !to) return [];
-    return [{ ...connector, id: uid("line"), from, to }];
+    const from = connector.from ? idMap.get(connector.from) : "";
+    const to = connector.to ? idMap.get(connector.to) : "";
+    if ((!from && (connector.from || !connector.fromPoint)) || (!to && (connector.to || !connector.toPoint))) return [];
+    return [{ ...structuredClone(connector), id: uid("line"), from: from ?? "", to: to ?? "" }];
   });
   return { id: uid("root"), title: board.title, color: board.color, columns, freeCards, connectors };
 }

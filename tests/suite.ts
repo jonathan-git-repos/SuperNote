@@ -2404,6 +2404,41 @@ test("storage: legacy inline doc.markdown migrates automatically to real .md fil
   eq(fsNode.readFileSync(pathNode.join(dir, "旧画板", "旧笔记.md"), "utf8"), "旧内容正文");
 });
 
+test("clipboard snapshots preserve selected groups, internal lines and detached endpoints across repeated pastes", async () => {
+  await resetWithBoard("复制粘贴");
+  await state().addFreeCardAt("todo", 100, 200);
+  state().addColumnAt(500, 100);
+  const col = board().columns[0].id;
+  await state().addCardToColumn(col, "note");
+  const note = board().columns[0].cards[0].id;
+  const item = board().freeCards[0].card.id;
+  state().addConnector(item, "right", note, "left");
+  state().addFreeConnector(200, 350);
+  const line = board().connectors![1];
+  state().setMultiSelection([item], [col], [line.id]);
+  const snapshot = state().captureSelection()!;
+  state().deleteSelection();
+  state().pasteSelection(snapshot, 28, 28);
+  state().pasteSelection(snapshot, 56, 56);
+  const b = board();
+  eq(b.freeCards.length, 2);
+  eq(b.columns.length, 2);
+  eq(b.connectors!.length, 4);
+  eq(b.connectors![2].from, b.freeCards[1].card.id);
+  eq(b.connectors![2].to, b.columns[1].cards[0].id);
+  eq(b.connectors![3].fromPoint!.x, line.fromPoint!.x + 56);
+  eq(b.connectors![1].fromPoint!.x, line.fromPoint!.x + 28);
+  assert(b.freeCards[0].card.id !== b.freeCards[1].card.id, "independent copies");
+  state().undo();
+  eq(board().columns.length, 1);
+  eq(board().connectors!.length, 2);
+  state().setMultiSelection([], [], [board().connectors![0].id]);
+  const detached = state().captureSelection(id => ({ x: id === board().freeCards[0].card.id ? 12 : 48, y: 25 }))!;
+  state().pasteSelection(detached, 10, 15);
+  eq(board().connectors![2].fromPoint, { x: 22, y: 40 });
+  eq(board().connectors![2].toPoint, { x: 58, y: 40 });
+});
+
 test("batch operations: box-selected cards and columns support batch recolor, duplicate (with connectors), move and delete", async () => {
   await resetWithBoard("批量操作");
   await state().addFreeCardAt("note", 120, 120);
