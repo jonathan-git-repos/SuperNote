@@ -18,6 +18,7 @@ import "./components/pdf.css";
 try {
   const savedTheme = window.localStorage.getItem("mila:theme") === "dark" ? "dark" : "light";
   document.documentElement.dataset.theme = savedTheme;
+  document.documentElement.dataset.platform = window.mila?.platform || "web";
 } catch {
   document.documentElement.dataset.theme = "light";
 }

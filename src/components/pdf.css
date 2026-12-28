@@ -1856,3 +1856,12 @@ html[data-theme="dark"] .doc-page .milkdown .ProseMirror :is(a[href^="#pdf="], a
 .column.is-dragging {
   pointer-events: none;
 }
+
+/* --------------------------------------------------------------------------
+   8. macOS Native Titlebar Inset (leaves room for red/yellow/green lights)
+   -------------------------------------------------------------------------- */
+
+.topbar.is-mac {
+  padding-left: 84px;
+  padding-right: 12px;
+}

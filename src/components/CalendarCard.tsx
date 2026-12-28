@@ -122,9 +122,10 @@ function DayEditor({ card, date, onDate, onClose }: EditorProps) {
       onKeyDown={(e) => {
         e.stopPropagation();
         if (e.nativeEvent.isComposing) return;
-        if (e.ctrlKey && e.key.toLowerCase() === "s") { e.preventDefault(); void st().flushSave(); }
-        if (e.ctrlKey && e.key === "Enter") { e.preventDefault(); onClose(); }
-        if (e.ctrlKey && (e.key === "PageUp" || e.key === "PageDown")) {
+        const mod = e.ctrlKey || e.metaKey;
+        if (mod && e.key.toLowerCase() === "s") { e.preventDefault(); void st().flushSave(); }
+        if (mod && e.key === "Enter") { e.preventDefault(); onClose(); }
+        if (mod && (e.key === "PageUp" || e.key === "PageDown")) {
           e.preventDefault();
           onDate(shiftDay(date, e.key === "PageUp" ? -1 : 1));
         }

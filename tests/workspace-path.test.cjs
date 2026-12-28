@@ -37,3 +37,24 @@ test("environment overrides take precedence, including the legacy variable", () 
   assert.equal(resolveWorkspace(source, "custom", env), path.join(root, "new"));
   assert.equal(resolveWorkspace(source, "custom", { MILA_WORKSPACE: "old" }), path.join(root, "old"));
 });
+
+test("macOS in-tree app bundle shares the repository workspace", () => {
+  const macInTree = {
+    isPackaged: true,
+    platform: "darwin",
+    execPath: path.join(root, "release", "mac-arm64", "SuperNote.app", "Contents", "MacOS", "SuperNote"),
+    userDataPath: path.join(root, "mock-user-data"),
+  };
+  assert.equal(resolveWorkspace(macInTree, undefined, {}), path.join(root, "workspace"));
+});
+
+test("installed macOS app bundle stores default workspace in userData instead of inside .app", () => {
+  const userData = path.join(root, "mock-mac-support", "SuperNote");
+  const installedMac = {
+    isPackaged: true,
+    platform: "darwin",
+    execPath: path.join(root, "Applications", "SuperNote.app", "Contents", "MacOS", "SuperNote"),
+    userDataPath: userData,
+  };
+  assert.equal(resolveWorkspace(installedMac, undefined, {}), path.join(userData, "workspace"));
+});

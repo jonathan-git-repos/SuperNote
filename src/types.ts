@@ -318,6 +318,7 @@ export interface ParsedEpub {
 }
 
 export interface MilaBridge {
+  platform?: string;
   language?: import("./lib/i18n").Language;
   setLanguage?: (language: import("./lib/i18n").Language) => Promise<void>;
   workspace: {

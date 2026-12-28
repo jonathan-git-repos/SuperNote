@@ -70,6 +70,7 @@ export function TitleBar() {
   const canRedo = useWorkspace((s) => s.history.future.length > 0);
   const current = useWorkspace(selectCurrentBoard);
   const [maximized, setMaximized] = useState(false);
+  const isMac = window.mila?.platform === "darwin";
 
   useEffect(() => {
     const api = window.mila?.window;
@@ -96,7 +97,7 @@ export function TitleBar() {
   };
 
   return (
-    <header className="topbar" onDoubleClick={(event) => {
+    <header className={`topbar${isMac ? " is-mac" : ""}`} onDoubleClick={(event) => {
       if ((event.target as HTMLElement).closest("button, input, [contenteditable], .dialog-overlay")) return;
       void window.mila?.window.toggleMaximize();
     }}>
@@ -175,7 +176,7 @@ export function TitleBar() {
             <button
               type="button"
               className="topbar-icon-btn"
-              title={tr("Undo (Ctrl+Z)", "撤销 (Ctrl+Z)")}
+              title={isMac ? tr("Undo (⌘Z)", "撤销 (⌘Z)") : tr("Undo (Ctrl+Z)", "撤销 (Ctrl+Z)")}
               aria-label={tr("Undo", "撤销")}
               disabled={!canUndo}
               onClick={() => st().undo()}
@@ -185,7 +186,7 @@ export function TitleBar() {
             <button
               type="button"
               className="topbar-icon-btn"
-              title={tr("Redo (Ctrl+Shift+Z)", "重做 (Ctrl+Shift+Z)")}
+              title={isMac ? tr("Redo (⌘⇧Z)", "重做 (⌘⇧Z)") : tr("Redo (Ctrl+Shift+Z)", "重做 (Ctrl+Shift+Z)")}
               aria-label={tr("Redo", "重做")}
               disabled={!canRedo}
               onClick={() => st().redo()}
@@ -204,24 +205,28 @@ export function TitleBar() {
         >
           {theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
         </button>
-        <span className="topbar-divider" />
-        <div className="window-controls">
-          <button type="button" className="window-btn" title={tr("Minimize", "最小化")} aria-label={tr("Minimize", "最小化")} onClick={() => void window.mila?.window.minimize()}>
-            <WinMinIcon />
-          </button>
-          <button
-            type="button"
-            className="window-btn"
-            title={maximized ? tr("Restore", "还原") : tr("Maximize", "最大化")}
-            aria-label={maximized ? tr("Restore", "还原") : tr("Maximize", "最大化")}
-            onClick={() => void window.mila?.window.toggleMaximize()}
-          >
-            <WinMaxIcon maximized={maximized} />
-          </button>
-          <button type="button" className="window-btn close" title={tr("Close", "关闭")} aria-label={tr("Close", "关闭")} onClick={() => void window.mila?.window.close()}>
-            <WinCloseIcon />
-          </button>
-        </div>
+        {!isMac && (
+          <>
+            <span className="topbar-divider" />
+            <div className="window-controls">
+              <button type="button" className="window-btn" title={tr("Minimize", "最小化")} aria-label={tr("Minimize", "最小化")} onClick={() => void window.mila?.window.minimize()}>
+                <WinMinIcon />
+              </button>
+              <button
+                type="button"
+                className="window-btn"
+                title={maximized ? tr("Restore", "还原") : tr("Maximize", "最大化")}
+                aria-label={maximized ? tr("Restore", "还原") : tr("Maximize", "最大化")}
+                onClick={() => void window.mila?.window.toggleMaximize()}
+              >
+                <WinMaxIcon maximized={maximized} />
+              </button>
+              <button type="button" className="window-btn close" title={tr("Close", "关闭")} aria-label={tr("Close", "关闭")} onClick={() => void window.mila?.window.close()}>
+                <WinCloseIcon />
+              </button>
+            </div>
+          </>
+        )}
       </div>
     </header>
   );

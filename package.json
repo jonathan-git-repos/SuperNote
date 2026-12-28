@@ -15,7 +15,9 @@
     "start": "electron .",
     "test": "node --test tests/workspace-path.test.cjs && node tests/run-tests.mjs",
     "dist:win": "npm run build && electron-builder --win --x64 --publish never",
-    "pack:win": "npm run build && electron-builder --win --x64 --dir --publish never"
+    "pack:win": "npm run build && electron-builder --win --x64 --dir --publish never",
+    "dist:mac": "npm run build && electron-builder --mac --arm64 --publish never",
+    "pack:mac": "npm run build && electron-builder --mac --arm64 --dir --publish never"
   },
   "dependencies": {
     "@fontsource-variable/inter": "^6.0.0",
@@ -56,8 +58,47 @@
       "dist/**/*",
       "electron/**/*",
       "build/icon.ico",
+      "build/icon.png",
       "package.json"
     ],
+    "mac": {
+      "icon": "build/icon.png",
+      "category": "public.app-category.productivity",
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false,
+      "identity": null,
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "arm64"
+          ]
+        }
+      ],
+      "artifactName": "SuperNote-${version}-arm64.${ext}"
+    },
+    "dmg": {
+      "title": "SuperNote ${version}",
+      "contents": [
+        {
+          "x": 140,
+          "y": 170,
+          "type": "file"
+        },
+        {
+          "x": 400,
+          "y": 170,
+          "type": "link",
+          "path": "/Applications"
+        }
+      ]
+    },
     "win": {
       "icon": "build/icon.ico",
       "target": [

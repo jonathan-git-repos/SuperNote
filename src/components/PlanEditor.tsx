@@ -66,7 +66,7 @@ export function PlanEditor({ cardId, day, initialValue }: PlanProps) {
         ctx.set(editorViewOptionsCtx, {
           attributes: { "aria-label": tr("Daily plan", "当天安排"), spellcheck: "false" },
           handleKeyDown: (_, event) => {
-            if (event.isComposing || !event.ctrlKey || event.altKey) return false;
+            if (event.isComposing || !(event.ctrlKey || event.metaKey) || event.altKey) return false;
             const tool = tools.find((item) =>
               item.code === event.code && item.shortcut.includes("Shift") === event.shiftKey);
             if (!tool) return false;

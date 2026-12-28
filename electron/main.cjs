@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, shell, nativeTheme } = require("electron");
+const { app, BrowserWindow, Menu, ipcMain, dialog, shell, nativeTheme } = require("electron");
 const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
@@ -53,6 +53,7 @@ ipcMain.handle("app:setLanguage", (_event, value) => {
   const config = { ...readJson(configFile(), {}), language: value };
   atomicWrite(configFile(), JSON.stringify(config, null, 2));
   language = value;
+  buildMacAppMenu();
 });
 
 function normalizeTheme(value) {
@@ -163,7 +164,13 @@ function setWorkspaceDir(dir) {
 
 function getWorkspacePath(configuredDir) {
   return resolveWorkspace(
-    { isPackaged: app.isPackaged, appPath: app.getAppPath(), execPath: process.execPath },
+    {
+      isPackaged: app.isPackaged,
+      appPath: app.getAppPath(),
+      execPath: process.execPath,
+      platform: process.platform,
+      userDataPath: app.getPath("userData"),
+    },
     configuredDir,
   );
 }
@@ -422,15 +429,92 @@ function importImageData(dataUrl, name) {
 /* Window                                                              */
 /* ------------------------------------------------------------------ */
 
+function buildMacAppMenu() {
+  if (process.platform !== "darwin") return;
+  const template = [
+    {
+      label: APP_NAME,
+      submenu: [
+        { role: "about" },
+        { type: "separator" },
+        { role: "services" },
+        { type: "separator" },
+        { role: "hide" },
+        { role: "hideOthers" },
+        { role: "unhide" },
+        { type: "separator" },
+        { role: "quit" },
+      ],
+    },
+    {
+      label: tr("Edit", "编辑"),
+      submenu: [
+        { role: "undo" },
+        { role: "redo" },
+        { type: "separator" },
+        { role: "cut" },
+        { role: "copy" },
+        { role: "paste" },
+        { role: "pasteAndMatchStyle" },
+        { role: "delete" },
+        { role: "selectAll" },
+      ],
+    },
+    {
+      label: tr("View", "视图"),
+      submenu: [
+        {
+          label: tr("Zoom In", "放大界面"),
+          accelerator: "CmdOrCtrl+Plus",
+          click: () => stepUiZoom(UI_ZOOM_STEP),
+        },
+        {
+          label: tr("Zoom Out", "缩小界面"),
+          accelerator: "CmdOrCtrl+-",
+          click: () => stepUiZoom(-UI_ZOOM_STEP),
+        },
+        {
+          label: tr("Actual Size", "恢复默认缩放"),
+          accelerator: "CmdOrCtrl+0",
+          click: () => applyUiZoom(1, true),
+        },
+        { type: "separator" },
+        { role: "togglefullscreen" },
+      ],
+    },
+    {
+      label: tr("Window", "窗口"),
+      submenu: [
+        { role: "minimize" },
+        { role: "zoom" },
+        { type: "separator" },
+        { role: "front" },
+        { type: "separator" },
+        { role: "close" },
+      ],
+    },
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
 function createWindow() {
-  const iconPath = path.join(__dirname, "..", "build", "icon.ico");
+  const isMac = process.platform === "darwin";
+  const winIconPath = path.join(__dirname, "..", "build", "icon.ico");
+  const pngIconPath = path.join(__dirname, "..", "build", "icon.png");
+  const iconPath = isMac ? pngIconPath : winIconPath;
   const initialTheme = loadSavedTheme();
+  allowClose = false;
   mainWindow = new BrowserWindow({
     width: 1480,
     height: 940,
     minWidth: 1040,
     minHeight: 680,
-    frame: false,
+    ...(isMac
+      ? {
+          titleBarStyle: "hiddenInset",
+          trafficLightPosition: { x: 16, y: 18 },
+        }
+      : { frame: false }),
     show: false,
     backgroundColor: initialTheme === "dark" ? "#141413" : "#edeff1",
     title: APP_NAME,
@@ -554,6 +638,10 @@ ipcMain.handle("window:minimize", () => {
 });
 ipcMain.handle("window:toggleMaximize", () => {
   if (!mainWindow) return false;
+  if (process.platform === "darwin" && mainWindow.isFullScreen()) {
+    mainWindow.setFullScreen(false);
+    return false;
+  }
   if (mainWindow.isMaximized()) mainWindow.unmaximize();
   else mainWindow.maximize();
   return mainWindow.isMaximized();
@@ -603,6 +691,7 @@ app.whenReady().then(async () => {
     app.quit();
     return;
   }
+  buildMacAppMenu();
   createWindow();
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
