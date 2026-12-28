@@ -6,7 +6,7 @@ import type { Card, Column, FreeCard } from "../types";
 type Target = { free: FreeCard } | { column: Column } | { card: Card; columnId: string };
 type Size = { width?: number; height?: number; x?: number; y?: number };
 
-const directions = ["n", "e", "s", "w", "ne", "se", "sw", "nw"];
+
 
 export function useItemResize(target: Target) {
   const [preview, setPreview] = useState<Size | null>(null);
@@ -111,7 +111,7 @@ export function useItemResize(target: Target) {
     window.addEventListener("keydown", key, true);
   };
 
-  const edges = column?.collapsed ? ["w", "e"] : nested ? ["e", "s", "se"] : directions;
+  const edges = ["se"];
   return {
     attributes: { style, "data-sized": !tile && height ? "true" : undefined, "data-resizing": preview ? "true" : undefined },
     handles: (
