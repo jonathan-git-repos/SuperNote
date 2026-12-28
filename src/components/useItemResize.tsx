@@ -115,7 +115,7 @@ export function useItemResize(target: Target) {
   return {
     attributes: { style, "data-sized": !tile && height ? "true" : undefined, "data-resizing": preview ? "true" : undefined },
     handles: (
-      <div className="resize-frame" aria-hidden="true" onDoubleClick={(ev) => {
+      card?.type === "folder" ? null : <div className="resize-frame" aria-hidden="true" onDoubleClick={(ev) => {
         ev.preventDefault();
         ev.stopPropagation();
         save(nested ? { height: undefined, width: undefined } : { height: undefined });
