@@ -1016,6 +1016,24 @@ test("automatic attachment follows the other endpoint around the entire object b
   eq(anchorTowardRect(rect, { x: 300, y: 75 }, 0).point, { x: 200, y: 62.5 });
   eq(anchorTowardRect(rect, { x: 140, y: 200 }, 0).point, { x: 113.33333333333333, y: 100 });
   eq(anchorTowardRect(rect, { x: -100, y: 10 }, 0).point, { x: 0, y: 30 });
+  eq(anchorTowardRect(rect, { x: 200, y: -80 }, 0, { x: 100, y: 20 }).point, { x: 120, y: 0 });
+});
+
+test("curved connection aims both ends around objects and straight connections stay direct", async () => {
+  const { anchorTowardRect, curveControlPoint } = await import("../src/components/Connectors");
+  const left = { left: 0, top: 100, width: 300, height: 160 };
+  const right = { left: 600, top: 100, width: 300, height: 160 };
+  const from = { x: 150, y: 180 }, to = { x: 750, y: 180 };
+  const control = curveControlPoint(from, to, -250);
+  eq(anchorTowardRect(left, control, 0).normal, { x: 0, y: -1 });
+  eq(anchorTowardRect(right, control, 0).normal, { x: 0, y: -1 });
+  eq(anchorTowardRect(left, to, 0).normal, { x: 1, y: 0 });
+  eq(anchorTowardRect(right, from, 0).normal, { x: -1, y: 0 });
+  const lower = { left: 0, top: 500, width: 300, height: 160 };
+  const lowerCenter = { x: 150, y: 580 };
+  const sideControl = curveControlPoint(from, lowerCenter, 200);
+  eq(anchorTowardRect(left, sideControl, 0).normal, { x: -1, y: 0 });
+  eq(anchorTowardRect(lower, sideControl, 0).normal, { x: -1, y: 0 });
 });
 
 test("free connector endpoints, bend and mixed selection survive undo and normalization", async () => {

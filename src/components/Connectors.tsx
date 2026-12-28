@@ -129,12 +129,13 @@ export function anchorOnRect(rect: RectBox, side: ConnectorSide, gap = CONNECTOR
  * Intersect a ray from the object centre with its boundary. The resulting
  * attachment follows the other endpoint instead of sticking to a side midpoint.
  */
-export function anchorTowardRect(rect: RectBox, toward: Point, gap = CONNECTOR_GAP): Anchor {
-  const cx = rect.left + rect.width / 2, cy = rect.top + rect.height / 2;
+export function anchorTowardRect(rect: RectBox, toward: Point, gap = CONNECTOR_GAP, origin?: Point): Anchor {
+  const cx = Math.max(rect.left, Math.min(rect.left + rect.width, origin?.x ?? rect.left + rect.width / 2));
+  const cy = Math.max(rect.top, Math.min(rect.top + rect.height, origin?.y ?? rect.top + rect.height / 2));
   let dx = toward.x - cx, dy = toward.y - cy;
   if (Math.abs(dx) + Math.abs(dy) < 0.001) dx = 1;
-  const tx = Math.abs(dx) < .001 ? Infinity : rect.width / 2 / Math.abs(dx);
-  const ty = Math.abs(dy) < .001 ? Infinity : rect.height / 2 / Math.abs(dy);
+  const tx = Math.abs(dx) < .001 ? Infinity : ((dx > 0 ? rect.left + rect.width : rect.left) - cx) / dx;
+  const ty = Math.abs(dy) < .001 ? Infinity : ((dy > 0 ? rect.top + rect.height : rect.top) - cy) / dy;
   const t = Math.min(tx, ty);
   const normal = tx <= ty ? { x: Math.sign(dx), y: 0 } : { x: 0, y: Math.sign(dy) };
   return {
@@ -143,12 +144,27 @@ export function anchorTowardRect(rect: RectBox, toward: Point, gap = CONNECTOR_G
   };
 }
 
+export function curveControlPoint(from: Point, to: Point, bend: number): Point {
+  const dx = to.x - from.x, dy = to.y - from.y;
+  const length = Math.max(1, Math.hypot(dx, dy));
+  return { x: (from.x + to.x) / 2 - 2 * bend * dy / length,
+    y: (from.y + to.y) / 2 + 2 * bend * dx / length };
+}
+
+/** Groups connect from their header; other objects use their visible centre. */
+export function connectorCenter(cardEl: HTMLElement, canvasRect: { left: number; top: number }): Point {
+  const header = cardEl.classList.contains("column") ? cardEl.querySelector<HTMLElement>(".column-header") : null;
+  const h = header?.getBoundingClientRect();
+  const rect = h && h.width > 0 && h.height > 0 ? h : connectorBoxElement(cardEl).getBoundingClientRect();
+  return { x: rect.left - canvasRect.left + rect.width / 2, y: rect.top - canvasRect.top + rect.height / 2 };
+}
+
 export function anchorTowardCard(cardEl: HTMLElement, toward: Point, canvasRect: { left: number; top: number }): Anchor {
   const visible = connectorBoxElement(cardEl).getBoundingClientRect();
   const rect = { left: visible.left - canvasRect.left, top: visible.top - canvasRect.top,
     width: visible.width, height: visible.height };
   const clearance = isFreeFolderCard(cardEl) ? Math.min(CONNECTOR_GAP, visible.width * .155) : CONNECTOR_GAP;
-  const anchor = anchorTowardRect(rect, toward, clearance);
+  const anchor = anchorTowardRect(rect, toward, clearance, connectorCenter(cardEl, canvasRect));
   if (isFreeFolderCard(cardEl) && anchor.normal.y > 0) {
     anchor.point.y = cardEl.getBoundingClientRect().bottom - canvasRect.top + clearance;
   }
@@ -336,6 +352,8 @@ interface ConnectorGeometry {
   start: Point;
   end: Point;
   mid: Point;
+  fromCenter?: Point;
+  toCenter?: Point;
 }
 
 function samePoint(a: Point, b: Point): boolean {
@@ -350,7 +368,9 @@ function sameGeometry(a: ConnectorGeometry[], b: ConnectorGeometry[]): boolean {
       a[i].d !== b[i].d ||
       a[i].arrow !== b[i].arrow ||
       !samePoint(a[i].start, b[i].start) ||
-      !samePoint(a[i].end, b[i].end)
+      !samePoint(a[i].end, b[i].end) ||
+      (a[i].fromCenter && b[i].fromCenter ? !samePoint(a[i].fromCenter!, b[i].fromCenter!) : !!a[i].fromCenter !== !!b[i].fromCenter) ||
+      (a[i].toCenter && b[i].toCenter ? !samePoint(a[i].toCenter!, b[i].toCenter!) : !!a[i].toCenter !== !!b[i].toCenter)
     ) {
       return false;
     }
@@ -361,6 +381,7 @@ function sameGeometry(a: ConnectorGeometry[], b: ConnectorGeometry[]): boolean {
 export function layoutConnectors(canvas: HTMLElement, connectors: Connector[], zoom: number): ConnectorGeometry[] {
   const cRect = canvas.getBoundingClientRect();
   const measured: Connection[] = [];
+  const centers = new Map<string, { from?: Point; to?: Point }>();
   for (const connector of connectors) {
     const fromEl = findEndpointElement(canvas, connector.from);
     const toEl = findEndpointElement(canvas, connector.to);
@@ -371,17 +392,23 @@ export function layoutConnectors(canvas: HTMLElement, connectors: Connector[], z
     if ((fr && (fr.width < 2 || fr.height < 2)) || (tr && (tr.width < 2 || tr.height < 2))) continue;
     const cam = selectCamera(useWorkspace.getState()) ?? { x: 108, y: 56, zoom: 1 };
     const world = (p: Point): Point => ({ x: cam.x + p.x * zoom, y: cam.y + p.y * zoom });
-    const center = (rect: DOMRect): Point => ({ x: rect.left - cRect.left + rect.width / 2, y: rect.top - cRect.top + rect.height / 2 });
-    const fromCenter = fr ? center(fr) : world(connector.fromPoint!);
-    const toCenter = tr ? center(tr) : world(connector.toPoint!);
-    const a = fromEl ? anchorTowardCard(fromEl, toCenter, cRect)
+    const fromCenter = fromEl ? connectorCenter(fromEl, cRect) : world(connector.fromPoint!);
+    const toCenter = toEl ? connectorCenter(toEl, cRect) : world(connector.toPoint!);
+    centers.set(connector.id, { from: fr ? fromCenter : undefined, to: tr ? toCenter : undefined });
+    // Aim curved lines toward their control point so a large arch can leave
+    // through the top (or bottom) of both objects instead of crossing them.
+    const control = connector.bend === undefined
+      ? null : curveControlPoint(fromCenter, toCenter, connector.bend * zoom);
+    const a = fromEl ? anchorTowardCard(fromEl, control ?? toCenter, cRect)
       : { point: fromCenter, normal: { x: 1, y: 0 }, span: 1 };
-    const b = toEl ? anchorTowardCard(toEl, fromCenter, cRect)
+    const b = toEl ? anchorTowardCard(toEl, control ?? fromCenter, cRect)
       : { point: toCenter, normal: { x: -1, y: 0 }, span: 1 };
     const width = connectorWidth(connector.width, zoom);
     measured.push({ connector, a, b, width });
   }
-  return routeConnections(measured, zoom);
+  return routeConnections(measured, zoom).map((g) => ({
+    ...g, fromCenter: centers.get(g.id)?.from, toCenter: centers.get(g.id)?.to,
+  }));
 }
 
 // A same-side cubic advances by u = 3t² - 2t³ along its edge. At that
@@ -475,6 +502,31 @@ export function customConnectorCurve(a: Point, b: Point, bend: number, width: nu
   };
 }
 
+/** Update the visible geometry during a pointer gesture without writing history. */
+function paintConnectorGeometry(canvas: HTMLElement, geometry: ConnectorGeometry[]): void {
+  for (const g of geometry) {
+    const group = canvas.querySelector<SVGGElement>(`.connector-group[data-connector-id="${g.id}"]`);
+    if (!group) continue;
+    group.querySelector(".connector-line")?.setAttribute("d", g.d);
+    group.querySelector(".connector-hit")?.setAttribute("d", g.d);
+    group.querySelector(".connector-arrowhead")?.setAttribute("d", g.arrow);
+    const ends = group.querySelectorAll<SVGGElement>(".connector-endpoint-wrap");
+    [g.start, g.end].forEach((p, i) => {
+      ends[i]?.querySelectorAll("circle").forEach((circle) => {
+        circle.setAttribute("cx", String(p.x)); circle.setAttribute("cy", String(p.y));
+      });
+    });
+    group.querySelectorAll(".connector-bend-dot, .connector-bend-handle").forEach((circle) => {
+      circle.setAttribute("cx", String(g.mid.x)); circle.setAttribute("cy", String(g.mid.y));
+    });
+    const guides = canvas.querySelector<SVGGElement>(`.connector-guide-group[data-connector-id="${g.id}"]`);
+    for (const [end, start] of [["from", g.start], ["to", g.end]] as const) {
+      const line = guides?.querySelector<SVGLineElement>(`.connector-object-guide[data-end="${end}"]`);
+      line?.setAttribute("x1", String(start.x)); line?.setAttribute("y1", String(start.y));
+    }
+  }
+}
+
 export interface ConnectorPreview {
   connector: Connector;
   path: SVGPathElement;
@@ -553,6 +605,7 @@ export function ConnectorsLayer({
   }, [measure, canvasRef, connectors, zoom, board]);
 
   return (
+    <>
     <svg className="connectors-layer" aria-label="卡片连线">
       {geometry.map((g) => {
         const connector = connectors.find((c) => c.id === g.id);
@@ -630,7 +683,8 @@ export function ConnectorsLayer({
                   >
                     <title>{end === "from" ? "按住拖动起点：拉开并重新连接到另一张卡片或边缘" : "按住拖动箭头端：拉开并重新连接到另一张卡片或边缘"}</title>
                   </circle>
-                  {selected && <circle className="connector-control-dot" cx={pt.x} cy={pt.y} r="2.6" pointerEvents="none" />}
+                  {selected && !(end === "from" ? g.fromCenter : g.toCenter) &&
+                    <circle className="connector-control-dot" cx={pt.x} cy={pt.y} r="2.6" pointerEvents="none" />}
 
                 </g>
               );
@@ -643,31 +697,51 @@ export function ConnectorsLayer({
               r="12" onPointerDown={(event: ReactPointerEvent) => {
                 event.preventDefault(); event.stopPropagation();
                 const rect = canvasRef.current?.getBoundingClientRect();
-                const handle = event.currentTarget;
-                const dot = handle.previousElementSibling;
-                if (!rect) return;
-                const dx = g.end.x - g.start.x, dy = g.end.y - g.start.y;
-                const len = Math.max(1, Math.hypot(dx, dy));
+                const canvas = canvasRef.current;
+                if (!rect || !canvas) return;
                 let bend = connector.bend ?? 0;
+                let moved = false;
+                const withBend = (value: number) => layoutConnectors(canvas,
+                  connectors.map((c) => c.id === connector.id ? { ...c, bend: value } : c), zoom);
+                const normal = (item: ConnectorGeometry) => {
+                  const dx = item.end.x - item.start.x, dy = item.end.y - item.start.y;
+                  const length = Math.max(1, Math.hypot(dx, dy));
+                  return { x: -dy / length, y: dx / length };
+                };
                 const move = (ev: PointerEvent) => {
-                  bend = ((ev.clientX - rect.left - (g.start.x + g.end.x)/2) * -dy / len
-                    + (ev.clientY - rect.top - (g.start.y + g.end.y)/2) * dx / len) / zoom;
-                  if (!ev.altKey && Math.abs(bend * zoom) <= 8) bend = 0;
-                  const line = canvasRef.current?.querySelector<SVGPathElement>(`.connector-group[data-connector-id="${g.id}"] .connector-line`);
-                  const arrow = canvasRef.current?.querySelector<SVGPathElement>(`.connector-group[data-connector-id="${g.id}"] .connector-arrowhead`);
-                  const curve = customConnectorCurve(g.start, g.end, bend * zoom, width);
-                  line?.setAttribute("d", curve.d); arrow?.setAttribute("d", curve.arrow);
-                  handle.setAttribute("cx", String((g.start.x + g.end.x)/2 - dy/len*bend*zoom));
-                  handle.setAttribute("cy", String((g.start.y + g.end.y)/2 + dx/len*bend*zoom));
-                  dot?.setAttribute("cx", handle.getAttribute("cx")!);
-                  dot?.setAttribute("cy", handle.getAttribute("cy")!);
+                  moved = true;
+                  const target = { x: ev.clientX - rect.left, y: ev.clientY - rect.top };
+                  const straight = withBend(0).find((item) => item.id === connector.id);
+                  if (!straight) return;
+                  const axis = normal(straight);
+                  const deviation = (target.x - straight.mid.x) * axis.x + (target.y - straight.mid.y) * axis.y;
+                  if (!ev.altKey && Math.abs(deviation) <= 8) {
+                    bend = 0;
+                  } else {
+                    // Anchors move with the arc. Converge on the cursor along
+                    // the curve's normal so the control point follows the hand.
+                    for (let i = 0; i < 6; i++) {
+                      const next = withBend(bend).find((item) => item.id === connector.id);
+                      if (!next) break;
+                      const n = normal(next);
+                      const error = (target.x - next.mid.x) * n.x + (target.y - next.mid.y) * n.y;
+                      if (Math.abs(error) < .3) break;
+                      bend = Math.max(-2000, Math.min(2000, bend + error / zoom * .65));
+                    }
+                  }
+                  paintConnectorGeometry(canvas, withBend(bend));
                 };
                 const cleanup = () => {
                   window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", finish);
                   window.removeEventListener("pointercancel", cancel); window.removeEventListener("keydown", key, true);
                 };
-                const finish = () => { cleanup(); useWorkspace.getState().setConnectorBend(g.id, bend); };
-                const cancel = () => { cleanup(); window.dispatchEvent(new Event("mila:layout")); };
+                const finish = () => {
+                  cleanup();
+                  if (moved) useWorkspace.getState().setConnectorBend(g.id, bend);
+                  paintConnectorGeometry(canvas, layoutConnectors(canvas, moved
+                    ? connectors.map((c) => c.id === connector.id ? { ...c, bend } : c) : connectors, zoom));
+                };
+                const cancel = () => { cleanup(); paintConnectorGeometry(canvas, layoutConnectors(canvas, connectors, zoom)); };
                 const key = (ev: KeyboardEvent) => { if (ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); cancel(); } };
                 window.addEventListener("pointermove", move); window.addEventListener("pointerup", finish);
                 window.addEventListener("pointercancel", cancel); window.addEventListener("keydown", key, true);
@@ -677,5 +751,29 @@ export function ConnectorsLayer({
         );
       })}
     </svg>
+    <svg className="connector-guides-layer" aria-hidden="true">
+      {geometry.filter((g) => g.id === selectedId).map((g) => {
+        const connector = connectors.find((c) => c.id === g.id);
+        if (!connector) return null;
+        const style = { "--conn-color": connector.color ?? "var(--conn-default)" } as CSSProperties;
+        return <g key={g.id} className="connector-guide-group" data-connector-id={g.id} style={style}>
+          {(["from", "to"] as const).map((end) => {
+            const center = end === "from" ? g.fromCenter : g.toCenter;
+            const point = end === "from" ? g.start : g.end;
+            if (!center) return null;
+            return <g key={end}>
+              <line className="connector-object-guide" data-end={end}
+                x1={point.x} y1={point.y} x2={center.x} y2={center.y} />
+              <circle className="connector-center-dot" cx={center.x} cy={center.y} r="3" />
+              <circle className="connector-center-hit" cx={center.x} cy={center.y} r="10"
+                onPointerDown={(event: ReactPointerEvent) => onRetargetStart(event, g.id, end)}>
+                <title>{end === "from" ? "拖动起点" : "拖动终点"}</title>
+              </circle>
+            </g>;
+          })}
+        </g>;
+      })}
+    </svg>
+    </>
   );
 }

@@ -70,6 +70,8 @@ import {
   ConnectorsLayer,
   anchorForCard,
   anchorTowardCard,
+  curveControlPoint,
+  connectorCenter,
   connectorBoxElement,
   connectorWidth,
   type ConnectorPreview,
@@ -223,7 +225,7 @@ function findConnectorSnap(
     const rect = { left, top, width: box.width, height: box.height };
     best = { cardId: id, cardEl: target, side: facingSide(referencePoint, rect),
       anchor: anchorTowardCard(target, referencePoint, canvasRect),
-      center: { x: left + box.width / 2, y: top + box.height / 2 } };
+      center: connectorCenter(target, canvasRect) };
   }
   return best;
 }
@@ -952,11 +954,10 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
     const rect = canvas.getBoundingClientRect();
     const fixedId = end === "from" ? connector.to : connector.from;
     const group = canvas.querySelector<SVGElement>(`.connector-group[data-connector-id="${connectorId}"]`);
+    const guides = canvas.querySelector<SVGElement>(`.connector-guide-group[data-connector-id="${connectorId}"]`);
     const fixedPoint = end === "from" ? connector.toPoint : connector.fromPoint;
     const fixedElement = fixedId ? findEndpointElement(canvas, fixedId) : null;
-    const fixedRect = fixedElement ? connectorBoxElement(fixedElement).getBoundingClientRect() : null;
-    const fixed = fixedRect
-      ? { x: fixedRect.left - rect.left + fixedRect.width / 2, y: fixedRect.top - rect.top + fixedRect.height / 2 }
+    const fixed = fixedElement ? connectorCenter(fixedElement, rect)
       : fixedPoint ? { x: cam.x + fixedPoint.x * cam.zoom, y: cam.y + fixedPoint.y * cam.zoom } : null;
     if (!fixed) return;
     let moved = false;
@@ -975,6 +976,7 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
       moved = true;
       document.body.classList.add("is-retargeting");
       if (group) group.style.opacity = "0";
+      if (guides) guides.style.opacity = "0";
       const px = last.x - rect.left, py = last.y - rect.top;
       const found = findConnectorSnap(canvas, rect, px, py, fixedId, fixed);
       chosen = found ? { cardId: found.cardId, side: found.side } : null;
@@ -982,8 +984,14 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
         guide.style.display = found ? "" : "none";
         center.style.display = found ? "" : "none";
         if (found) {
-          guide.setAttribute("x1", String(found.anchor.point.x));
-          guide.setAttribute("y1", String(found.anchor.point.y));
+          const toward = connector.bend === undefined ? fixed : curveControlPoint(
+            end === "from" ? found.center : fixed,
+            end === "from" ? fixed : found.center,
+            connector.bend * cam.zoom,
+          );
+          const anchor = anchorTowardCard(found.cardEl, toward, rect);
+          guide.setAttribute("x1", String(anchor.point.x));
+          guide.setAttribute("y1", String(anchor.point.y));
           guide.setAttribute("x2", String(found.center.x));
           guide.setAttribute("y2", String(found.center.y));
           center.setAttribute("cx", String(found.center.x));
@@ -1002,6 +1010,7 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
       window.removeEventListener("pointercancel", cancel); window.removeEventListener("keydown", key, true);
       document.body.classList.remove("is-retargeting");
       if (group) group.style.opacity = "";
+      if (guides) guides.style.opacity = "";
       setPreview(null); path.removeAttribute("d"); arrow.removeAttribute("d");
       draftLayerRef.current?.classList.remove("is-snapped");
       if (guide) guide.style.display = "none";
