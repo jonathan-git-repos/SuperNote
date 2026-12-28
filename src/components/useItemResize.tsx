@@ -26,8 +26,7 @@ export function useItemResize(target: Target) {
     width: column ? COLUMN_WIDTH : tile ? FOLDER_SIZE :
       !resizable ? (nested ? undefined : COLUMN_WIDTH) :
       preview?.width ?? pos?.width ?? (nested ? card?.columnWidth : NOTE_WIDTH),
-    minHeight: height,
-    ...(height && { "--note-min-height": height + "px" }),
+    height: tile ? undefined : height,
     ...(tile && { "--tile-height": (height ?? 92) + "px", "--tile-inset": FOLDER_INSET + "px" }),
   };
 
@@ -122,7 +121,7 @@ export function useItemResize(target: Target) {
 
   const edges = ["se"];
   return {
-    attributes: { style, "data-sized": undefined, "data-resizing": preview ? "true" : undefined },
+    attributes: { style, "data-sized": !tile && height ? "true" : undefined, "data-resizing": preview ? "true" : undefined },
     handles: (
       !resizable ? null : <div className="resize-frame" aria-hidden="true" onDoubleClick={(ev) => {
         ev.preventDefault();
@@ -131,7 +130,7 @@ export function useItemResize(target: Target) {
       }}>
         {edges.map((dir) => (
           <span key={dir} className={"resize-handle resize-" + dir} data-dir={dir}
-            style={{ cursor: dir + "-resize" }} title="拖动调整尺寸，双击恢复自动高度"
+            style={{ cursor: dir + "-resize" }} title="拖动调整大小，双击恢复自动高度"
             onPointerDown={(event) => start(event, dir)} />
         ))}
       </div>

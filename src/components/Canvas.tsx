@@ -1458,6 +1458,9 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
       return;
     }
 
+    // Text selection and editing take precedence over moving a card.
+    if (target.closest("[contenteditable='true']")) return;
+
     // Multi-selection group drag: dragging any selected free card moves the whole group together.
     if (state.selectedCardIds.length + state.selectedColumnIds.length > 1 && state.selectedCardIds.includes(cardId)) {
       startGroupDrag(event);
@@ -1565,6 +1568,7 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
     if (canvasRef.current?.classList.contains("space-pan")) return;
     const target = event.target as HTMLElement;
     if (target.closest("button, input, textarea, a, .image-wrap.is-empty, .image-wrap.is-broken, .link-cover.is-empty, .link-cover.is-broken")) return;
+    if (target.closest("[contenteditable='true']")) return;
     const state0 = useWorkspace.getState();
     const boardNow = selectCurrentBoard(state0);
     const loc = boardNow ? findItemLocation(boardNow, cardId) : null;
