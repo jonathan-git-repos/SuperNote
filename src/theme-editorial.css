@@ -3346,24 +3346,6 @@ body.is-retargeting * {
   cursor: crosshair;
 }
 
-.align-guides-layer {
-  position: absolute;
-  left: 0;
-  top: 0;
-  width: 1px;
-  height: 1px;
-  overflow: visible;
-  pointer-events: none;
-  z-index: 950;
-}
-
-.align-guide-line {
-  stroke: var(--accent);
-  stroke-width: 1.2px;
-  stroke-dasharray: 4 3;
-  opacity: 0.85;
-}
-
 .free-card.is-snap-align > .card:not(.folder-card) {
   box-shadow:
     0 0 0 1.5px var(--accent),

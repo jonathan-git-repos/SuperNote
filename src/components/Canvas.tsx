@@ -56,7 +56,6 @@ import {
   snapDrag,
   type ArrangeMode,
   type LayoutBox,
-  type SnapGuide,
 } from "../lib/cardLayout";
 import {
   selectCamera,
@@ -255,7 +254,6 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
   const [spaceHeld, setSpaceHeld] = useState(false);
   const [isPanning, setIsPanning] = useState(false);
   const [fileDragging, setFileDragging] = useState(false);
-  const [alignGuides, setAlignGuides] = useState<SnapGuide[]>([]);
   const [marqueeRect, setMarqueeRect] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
   const [batchColorOpen, setBatchColorOpen] = useState(false);
   const boardId = pathIds[pathIds.length - 1] ?? "root";
@@ -1055,7 +1053,6 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
       const current = selectCurrentBoard(useWorkspace.getState());
       if (!current || bypass) {
         targets = null;
-        setAlignGuides([]);
         return { x, y };
       }
       targets ??= [...current.freeCards.map(measureFreeBox), ...current.columns.map(measureColumnBox)];
@@ -1065,7 +1062,6 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
       const box = { id: "new", x: x - (type === "column" ? 28 : width / 2),
         y: y - (type === "column" ? 20 : isFolder ? 50 : 46), width, height: heights[type], isFolder };
       const snap = snapDrag(box, targets, cam.zoom, false);
-      setAlignGuides(preview ? snap.guides : []);
       if (!preview) targets = null;
       return { x: x + snap.x - box.x, y: y + snap.y - box.y };
     };
@@ -1180,7 +1176,6 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
       const snap = snapDrag({ ...bounds, x: bounds.x + dx, y: bounds.y + dy }, others, zoom, ev.altKey);
       dx = snap.x - bounds.x;
       dy = snap.y - bounds.y;
-      setAlignGuides(snap.guides);
       for (const item of cardItems) if (item.el) item.el.style.transform = `translate(${dx}px, ${dy}px)`;
       for (const item of colItems) if (item.el) item.el.style.transform = `translate(${dx}px, ${dy}px)`;
       window.dispatchEvent(new Event("mila:layout"));
@@ -1190,7 +1185,6 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onCancel);
       document.body.classList.remove("is-dragging-card");
-      setAlignGuides([]);
       for (const item of cardItems) {
         if (item.el) {
           item.el.style.transform = "";
@@ -1476,12 +1470,10 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
           dropX = origX + snap.x - movingBox.x;
           dropY = snap.y;
           cardEl.classList.toggle("is-snap-align", snap.snappedX || snap.snappedY);
-          setAlignGuides(snap.guides);
         } else {
           dropX = origX + dx;
           dropY = origY + dy;
           cardEl.classList.remove("is-snap-align");
-          setAlignGuides([]);
         }
         cardEl.style.transform = `translate(${dropX - origX}px, ${dropY - origY}px)`;
         window.dispatchEvent(new Event("mila:layout"));
@@ -1493,7 +1485,6 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onCancel);
       indicator.clear();
-      setAlignGuides([]);
       document.body.classList.remove("is-dragging-card");
       if (cardEl) {
         cardEl.style.transform = "";
@@ -1557,7 +1548,6 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
       window.removeEventListener("pointercancel", onCancel);
       indicator.clear();
       document.body.classList.remove("is-dragging-card");
-      setAlignGuides([]);
       ghost?.remove();
       ghost = null;
       slot.classList.remove("is-drag-source");
@@ -1608,7 +1598,6 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
         placement = { x: snap.x - inset, y: snap.y };
         ghost.style.left = `${left + (placement.x - world.x) * zoom}px`;
         ghost.style.top = `${top + (placement.y - world.y) * zoom}px`;
-        setAlignGuides(snap.guides);
       }
       indicator.show(dropTarget);
     };
@@ -1749,33 +1738,6 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
               onStartDrag={startCardDrag}
             />
           ))}
-          {alignGuides.length > 0 && (
-            <svg className="align-guides-layer" aria-hidden="true">
-              {alignGuides.map((g, idx) =>
-                g.axis === "x" ? (
-                  <line
-                    key={`x-${idx}`}
-                    className="align-guide-line"
-                    x1={g.pos}
-                    y1={g.from}
-                    x2={g.pos}
-                    y2={g.to}
-                    vectorEffect="non-scaling-stroke"
-                  />
-                ) : (
-                  <line
-                    key={`y-${idx}`}
-                    className="align-guide-line"
-                    x1={g.from}
-                    y1={g.pos}
-                    x2={g.to}
-                    y2={g.pos}
-                    vectorEffect="non-scaling-stroke"
-                  />
-                ),
-              )}
-            </svg>
-          )}
         </div>
         {/* Rubber-band preview while dragging a new connection; snaps into exact final connector state. */}
         <svg ref={draftLayerRef} className="connector-draft-layer" aria-hidden="true">

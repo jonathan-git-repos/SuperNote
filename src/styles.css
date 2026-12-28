@@ -2401,16 +2401,8 @@ body.is-connecting * {
   color: var(--c-text);
   font-size: 13px;
   line-height: 1.55;
-  white-space: pre;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  transition: background 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
-}
-
-.todo-text:focus {
-  overflow-x: auto;
-  text-overflow: clip;
-  scrollbar-width: none;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .todo-row.is-done .todo-text {
