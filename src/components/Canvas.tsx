@@ -1705,7 +1705,7 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
         className={`canvas${spaceHeld || panMode ? " space-pan" : ""}${isPanning ? " is-panning" : ""}${fileDragging ? " is-file-dragging" : ""}`}
         tabIndex={0}
         style={{
-          ["--grid-size" as string]: `${10 * cam.zoom * 2 ** -Math.round(Math.log2(cam.zoom))}px`,
+          ["--grid-size" as string]: `${12 * cam.zoom * 2 ** -Math.round(Math.log2(cam.zoom))}px`,
           ["--grid-x" as string]: `${cam.x}px`,
           ["--grid-y" as string]: `${cam.y}px`,
         }}

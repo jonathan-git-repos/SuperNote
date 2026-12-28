@@ -512,14 +512,7 @@ textarea {
   transition: background 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
 }
 
-.topbar-title:hover {
-  background: var(--hover);
-}
-
 .topbar-title:focus {
-  background: #fff;
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-ring);
   text-overflow: clip;
   overflow-x: auto;
   scrollbar-width: none;
@@ -865,14 +858,7 @@ textarea {
   transition: background 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
 }
 
-.home-workspace-name:hover {
-  background: rgba(255, 255, 255, 0.6);
-}
-
 .home-workspace-name:focus {
-  background: #fff;
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-ring);
   text-overflow: clip;
   overflow-x: auto;
 }
@@ -1709,9 +1695,6 @@ textarea {
 }
 
 .col-title:focus {
-  background: #fff;
-  border-color: var(--accent);
-  box-shadow: 0 0 0 2px var(--accent-ring);
   overflow-x: auto;
   text-overflow: clip;
   scrollbar-width: none;
@@ -2321,12 +2304,6 @@ body.is-connecting * {
   cursor: grabbing;
 }
 
-.card .editable:focus {
-  background: color-mix(in srgb, var(--c-bg, #fff) 58%, #fff);
-  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
-  box-shadow: 0 0 0 2px var(--accent-ring);
-}
-
 .card .editable:empty::before {
   color: color-mix(in srgb, var(--c-text, #333) 36%, transparent);
 }
@@ -2519,18 +2496,7 @@ body.is-connecting * {
   padding: 3px 4px 3px 8px;
   border: 1px solid transparent;
   border-radius: 9px;
-  background: rgba(50, 45, 30, 0.06);
   transition: background 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
-}
-
-.link-row:focus-within {
-  border-color: color-mix(in srgb, var(--accent) 52%, transparent);
-  background: color-mix(in srgb, var(--c-bg) 55%, #fff);
-  box-shadow: 0 0 0 2px var(--accent-ring);
-}
-
-.link-row.is-invalid {
-  border-color: color-mix(in srgb, var(--danger) 62%, transparent);
 }
 
 .link-row-icon {
@@ -2963,18 +2929,12 @@ body.is-connecting * {
   height: 40px;
   padding: 0 12px;
   margin-top: 6px;
-  border: 1px solid var(--line-strong);
+  border: 1px solid transparent;
   border-radius: 10px;
-  background: #fff;
   color: var(--text);
   font-size: 14px;
   outline: none;
   transition: border-color 0.14s ease, box-shadow 0.14s ease;
-}
-
-.text-input:focus {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-ring);
 }
 
 /* Template picker dialog */

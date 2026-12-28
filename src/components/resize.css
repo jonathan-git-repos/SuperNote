@@ -69,14 +69,6 @@ body.resizing-item, body.resizing-item * { user-select: none !important; cursor:
 .column[data-sized] .column-cards::-webkit-scrollbar,
 [data-sized] > .card > .card-content::-webkit-scrollbar { display: none; }
 
-/* Editing a note should look like writing directly on the card. */
-.card .note-body:focus,
-html[data-theme="dark"] .card .note-body:focus {
-  background: transparent;
-  border-color: transparent;
-  box-shadow: none;
-  outline: none;
-}
 .connector-group.is-selected { filter: none; }
 .connector-guides-layer { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 3; overflow: visible; pointer-events: none; }
 .connector-object-guide { fill: none; stroke: var(--conn-color); stroke-width: 1.5; stroke-dasharray: 1 7; stroke-linecap: round; opacity: .28; }

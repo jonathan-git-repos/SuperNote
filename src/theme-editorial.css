@@ -287,16 +287,6 @@ body {
   color: #1a1e24;
 }
 
-.topbar-title:hover {
-  background: var(--hover);
-}
-
-.topbar-title:focus {
-  background: #ffffff;
-  border-color: var(--accent);
-  box-shadow: 0 0 0 2px var(--accent-ring);
-}
-
 .topbar-home-title {
   font-family: var(--font-serif);
   color: var(--text);
@@ -813,12 +803,6 @@ html[data-theme="dark"] .canvas[data-background="dots"] {
   text-align: center;
 }
 
-.col-title:focus {
-  background: #ffffff;
-  border-color: var(--accent);
-  box-shadow: 0 0 0 2px var(--accent-ring);
-}
-
 .col-count {
   flex: 0 0 auto;
   min-width: 0;
@@ -947,12 +931,6 @@ html[data-theme="dark"] .canvas[data-background="dots"] {
 
 .card .editable {
   border-radius: 2px;
-}
-
-.card .editable:focus {
-  background: rgba(37, 99, 235, 0.04);
-  border-color: rgba(37, 99, 235, 0.45);
-  box-shadow: 0 0 0 2px var(--accent-ring);
 }
 
 .card .editable:empty::before {
@@ -1194,14 +1172,7 @@ html[data-theme="dark"] .canvas[data-background="dots"] {
   margin: 8px 10px 0;
   padding: 3px 4px 3px 8px;
   border-radius: 2px;
-  border: 1px solid #e5e8ec;
-  background: #f8f9fb;
-}
-
-.card-link .link-row:focus-within {
-  background: #ffffff;
-  border-color: var(--accent);
-  box-shadow: 0 0 0 2px var(--accent-ring);
+  border: 1px solid transparent;
 }
 
 .card-link .link-row-icon {
@@ -1534,11 +1505,6 @@ html[data-theme="dark"] .canvas[data-background="dots"] {
   transition: background 0.12s ease, box-shadow 0.12s ease;
 }
 
-.folder-label:hover {
-  background: rgba(15, 23, 42, 0.06);
-  box-shadow: 0 0 0 3px rgba(15, 23, 42, 0.06);
-}
-
 .folder-meta {
   max-width: 100%;
   color: var(--muted);
@@ -1560,21 +1526,20 @@ html[data-theme="dark"] .canvas[data-background="dots"] {
   width: 100%;
   max-width: 100%;
   min-width: 0;
-  height: 24px;
+  height: 1.35em;
   margin: 0;
-  padding: 0 6px;
-  border: 1px solid var(--accent);
+  padding: 0;
+  border: none;
   border-radius: 2px;
-  background: #ffffff;
   color: var(--text);
   font: inherit;
   font-size: 13.5px;
   font-weight: 700;
-  line-height: 22px;
+  line-height: 1.35;
+  letter-spacing: -0.005em;
   text-align: center;
   outline: none;
   caret-color: var(--accent);
-  box-shadow: 0 0 0 2px var(--accent-ring);
 }
 
 .free-card.selected > .card.folder-card,
@@ -1865,16 +1830,6 @@ body.is-retargeting * {
   border-radius: 2px;
 }
 
-.home-workspace-name:hover {
-  background: var(--hover);
-}
-
-.home-workspace-name:focus {
-  background: #ffffff;
-  border-color: var(--accent);
-  box-shadow: 0 0 0 2px var(--accent-ring);
-}
-
 .workspace-bar {
   padding: 10px 12px 10px 14px;
   border-radius: 2px;
@@ -2096,18 +2051,12 @@ body.is-retargeting * {
 
 .text-input {
   border-radius: 2px;
-  border: 1px solid var(--line-strong);
-  background: #ffffff;
+  border: 1px solid transparent;
   color: var(--text);
 }
 
 .text-input::placeholder {
   color: var(--faint);
-}
-
-.text-input:focus {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 2px var(--accent-ring);
 }
 
 .context-menu-overlay {
@@ -2865,9 +2814,8 @@ body.is-retargeting * {
   width: 100%;
   min-height: 520px;
   padding: 16px 18px;
-  border: 1px solid var(--line);
+  border: 1px solid transparent;
   border-radius: 2px;
-  background: #fafbfc;
   color: #1f242b;
   font-family: var(--font-mono);
   font-size: calc(var(--doc-font-size) - 1.5px);
@@ -2876,12 +2824,6 @@ body.is-retargeting * {
   resize: none;
   outline: none;
   caret-color: var(--accent);
-}
-
-.doc-source-textarea:focus {
-  background: #ffffff;
-  border-color: var(--accent);
-  box-shadow: 0 0 0 2px var(--accent-ring);
 }
 
 .doc-source-textarea::placeholder {
@@ -3672,10 +3614,6 @@ html[data-theme="dark"] .topbar-title {
   color: #f4f2ed;
 }
 
-html[data-theme="dark"] .topbar-title:focus {
-  background: #242421;
-}
-
 html[data-theme="dark"] .toolbar {
   background: #181816;
   border-right-color: var(--line);
@@ -3830,10 +3768,6 @@ html[data-theme="dark"] .col-title {
   color: #f4f2ed;
 }
 
-html[data-theme="dark"] .col-title:focus {
-  background: #151513;
-}
-
 html[data-theme="dark"] .column-card-slot > .card:not(.folder-card) {
   border-color: rgba(255, 250, 240, 0.085);
 }
@@ -3841,11 +3775,6 @@ html[data-theme="dark"] .column-card-slot > .card:not(.folder-card) {
 html[data-theme="dark"] .column-empty {
   border-color: rgba(255, 250, 240, 0.14);
   background: rgba(0, 0, 0, 0.18);
-}
-
-html[data-theme="dark"] .card .editable:focus {
-  background: rgba(0, 0, 0, 0.26);
-  border-color: rgba(224, 164, 88, 0.55);
 }
 
 html[data-theme="dark"] .card-body {
@@ -3900,15 +3829,6 @@ html[data-theme="dark"] .link-cover-open-pill {
   color: var(--accent-strong);
 }
 
-html[data-theme="dark"] .card-link .link-row {
-  background: rgba(0, 0, 0, 0.24);
-  border-color: rgba(255, 250, 240, 0.08);
-}
-
-html[data-theme="dark"] .card-link .link-row:focus-within {
-  background: rgba(0, 0, 0, 0.36);
-}
-
 html[data-theme="dark"] .image-wrap {
   background: rgba(0, 0, 0, 0.28);
 }
@@ -3929,13 +3849,7 @@ html[data-theme="dark"] .folder-label {
   color: var(--text);
 }
 
-html[data-theme="dark"] .folder-label:hover {
-  background: rgba(255, 250, 240, 0.08);
-  box-shadow: 0 0 0 3px rgba(255, 250, 240, 0.08);
-}
-
 html[data-theme="dark"] .folder-rename-input {
-  background: #181816;
   color: var(--text);
 }
 
@@ -3997,10 +3911,6 @@ html[data-theme="dark"] .home-board-tile:hover {
   border-color: rgba(255, 250, 240, 0.2);
 }
 
-html[data-theme="dark"] .home-workspace-name:focus {
-  background: #232320;
-}
-
 html[data-theme="dark"] .home-board-tile.add-tile {
   background: rgba(255, 250, 240, 0.02);
   border-color: rgba(255, 250, 240, 0.14);
@@ -4023,8 +3933,6 @@ html[data-theme="dark"] .context-menu {
 }
 
 html[data-theme="dark"] .text-input {
-  background: #151513;
-  border-color: var(--line-strong);
   color: var(--text);
 }
 
@@ -4114,13 +4022,7 @@ html[data-theme="dark"] .doc-cover-title::placeholder {
 }
 
 html[data-theme="dark"] .doc-source-textarea {
-  background: #191917;
-  border-color: var(--line);
   color: #e6e3dc;
-}
-
-html[data-theme="dark"] .doc-source-textarea:focus {
-  background: #1b1b19;
 }
 
 html[data-theme="dark"] .doc-drop-mask {
@@ -4433,4 +4335,16 @@ html[data-theme="dark"] .settings-seg-btn.is-active {
   background: #2f2f2b;
   color: var(--accent-strong);
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+}
+
+/* Keep text on the underlying surface throughout hover, focus and editing. */
+.editable,
+.folder-rename-input,
+.card-link .link-row,
+.text-input,
+.doc-source-textarea {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  caret-color: var(--accent);
 }
