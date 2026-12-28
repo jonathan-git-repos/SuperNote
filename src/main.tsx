@@ -13,6 +13,7 @@ import "@milkdown/crepe/theme/frame.css";
 import "./styles.css";
 import "./theme-editorial.css";
 import "./components/resize.css";
+import "./components/pdf.css";
 
 try {
   const savedTheme = window.localStorage.getItem("mila:theme") === "dark" ? "dark" : "light";

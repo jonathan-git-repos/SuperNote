@@ -1,9 +1,10 @@
 import { tr, isChinese } from "../lib/i18n";
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
-import { Check, ExternalLink, FileText, Image as ImageIcon, ImagePlus, Link2, Plus, X } from "lucide-react";
-import type { Card, ConnectorSide, DocCard, FolderCard, ImageCard, LinkCard, NoteCard, TodoCard } from "../types";
+import { Check, ExternalLink, FileText, Image as ImageIcon, ImagePlus, Link2, MessageSquareText, Plus, X } from "lucide-react";
+import type { Card, ConnectorSide, DocCard, FolderCard, ImageCard, LinkCard, NoteCard, PdfCard, TodoCard } from "../types";
 import { noteText, normalizeUrl, uid, urlDomain, FOLDER_SIZE } from "../lib/model";
 import { docExcerpt } from "../lib/markdown";
+import { fileFormatLabel, fileFormatOf } from "../lib/pdf";
 import { selectFocusRequest, useWorkspace } from "../store/useWorkspace";
 import { CalendarCardView } from "./CalendarCard";
 import { Editable, placeCaretAtEnd } from "./Editable";
@@ -186,6 +187,186 @@ function DocCardView({ card, columnId }: { card: DocCard; columnId?: string }) {
           Double-click the card (or right-click → 打开笔记页面 / select + Enter) to open its page. */}
       {excerpt && <div className="doc-excerpt">{excerpt}</div>}
     </>
+  );
+}
+
+const PDF_TITLE_MAX = 60;
+
+function PdfGlyph() {
+  return (
+    <svg className="pdf-glyph-svg" viewBox="0 0 48 48" fill="none" aria-hidden="true">
+      <path
+        d="M12 6.5h15.5L37 16v25.5a2.5 2.5 0 0 1-2.5 2.5h-22A2.5 2.5 0 0 1 10 41.5V9a2.5 2.5 0 0 1 2-2.5Z"
+        fill="currentColor"
+        fillOpacity="0.16"
+        stroke="currentColor"
+        strokeWidth="2.4"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M27.5 6.5V16H37"
+        stroke="currentColor"
+        strokeWidth="2.4"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M16 25h16M16 31.5h11"
+        stroke="currentColor"
+        strokeWidth="2.4"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
+function EpubGlyph() {
+  return (
+    <svg className="pdf-glyph-svg" viewBox="0 0 48 48" fill="none" aria-hidden="true">
+      <path
+        d="M9 11.5c4.5-1.4 10.5-1.1 15 1.7 4.5-2.8 10.5-3.1 15-1.7v24.8c-4.5-1.4-10.5-1.1-15 1.7-4.5-2.8-10.5-3.1-15-1.7V11.5Z"
+        fill="currentColor"
+        fillOpacity="0.16"
+        stroke="currentColor"
+        strokeWidth="2.4"
+        strokeLinejoin="round"
+      />
+      <path d="M24 13.2V38" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" />
+      <path d="M14 19.5h5.5M14 25.5h5.5M28.5 19.5H34M28.5 25.5H34" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+/** File object (PDF / EPUB): shares the Board icon-tile silhouette on the canvas and a compact row inside columns. */
+function PdfCardView({ card, columnId, free }: { card: PdfCard; columnId?: string; free: boolean }) {
+  const format = fileFormatOf(card);
+  const badgeLabel = fileFormatLabel(format);
+  const displayTitle = card.title || (format === "epub" ? tr("Untitled EPUB", "未命名 EPUB") : tr("Untitled file", "未命名文件"));
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(displayTitle);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const settledRef = useRef(false);
+  const pressPosRef = useRef<{ x: number; y: number } | null>(null);
+
+  useEffect(() => {
+    if (!editing) return;
+    const input = inputRef.current;
+    if (!input) return;
+    input.focus();
+    input.select();
+  }, [editing]);
+
+  const startRename = (): void => {
+    setDraft(displayTitle);
+    settledRef.current = false;
+    setEditing(true);
+  };
+
+  const commit = (): void => {
+    if (settledRef.current) return;
+    settledRef.current = true;
+    const next = draft.replace(/\s*\n+\s*/g, " ").trim().slice(0, PDF_TITLE_MAX);
+    setEditing(false);
+    if (!next || next === displayTitle) return;
+    useWorkspace.getState().updateCard(card.id, columnId, (c) => {
+      if (c.type === "pdf") c.title = next;
+    });
+  };
+
+  const cancel = (): void => {
+    settledRef.current = true;
+    setDraft(displayTitle);
+    setEditing(false);
+  };
+
+  const annCount = card.annotations?.length ?? 0;
+  const metaParts: string[] = [];
+  if (card.pageCount) {
+    metaParts.push(
+      format === "epub"
+        ? (isChinese() ? `${card.pageCount} 章` : `${card.pageCount} ch`)
+        : (isChinese() ? `${card.pageCount} 页` : `${card.pageCount}p`),
+    );
+  }
+  if (annCount > 0) metaParts.push(isChinese() ? `${annCount} 条批注` : `${annCount} ${annCount === 1 ? "note" : "notes"}`);
+  const metaText = metaParts.join(" · ");
+
+  return (
+    <div
+      className="folder-main pdf-main"
+      role="button"
+      title={
+        isChinese()
+          ? `${displayTitle} · ${badgeLabel} 文件${metaText ? `（${metaText}）` : ""} · 点击名字重命名，双击图标阅读与批注`
+          : `${displayTitle} · ${badgeLabel}${metaText ? ` (${metaText})` : ""} · Click the name to rename or double-click to read and annotate`
+      }
+    >
+      <span className={`folder-tile pdf-tile${format === "epub" ? " is-epub" : ""}`}>
+        <span className="folder-icon pdf-icon">
+          {format === "epub" ? <EpubGlyph /> : <PdfGlyph />}
+        </span>
+        <span className="pdf-tile-tag" aria-hidden="true">{badgeLabel}</span>
+        {annCount > 0 && free && (
+          <span
+            className="pdf-tile-count"
+            title={isChinese() ? `${annCount} 条批注` : `${annCount} annotations`}
+          >
+            <MessageSquareText size={9} strokeWidth={2.5} />
+            <span>{annCount}</span>
+          </span>
+        )}
+      </span>
+      <span className={`folder-text${editing ? " is-editing" : ""}`}>
+        {editing ? (
+          <input
+            ref={inputRef}
+            className="folder-rename-input"
+            type="text"
+            value={draft}
+            maxLength={PDF_TITLE_MAX}
+            spellCheck={false}
+            aria-label={tr("Rename file", "重命名文件")}
+            title={tr("Enter or click away to save. Esc to cancel.", "回车或点击别处保存，Esc 取消")}
+            onChange={(event) => setDraft(event.target.value)}
+            onBlur={commit}
+            onPointerDown={(event) => event.stopPropagation()}
+            onDoubleClick={(event) => event.stopPropagation()}
+            onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+              if (event.key === "Escape") {
+                event.preventDefault();
+                event.stopPropagation();
+                cancel();
+                return;
+              }
+              if (event.key === "Enter") {
+                event.preventDefault();
+                event.stopPropagation();
+                commit();
+              }
+            }}
+          />
+        ) : (
+          <span
+            className="folder-label"
+            title={tr("Click to rename", "点击重命名")}
+            onPointerDown={(event) => {
+              if (event.button === 0) pressPosRef.current = { x: event.clientX, y: event.clientY };
+            }}
+            onClick={(event) => {
+              event.stopPropagation();
+              const press = pressPosRef.current;
+              pressPosRef.current = null;
+              if (press && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 4) return;
+              startRename();
+            }}
+          >
+            {displayTitle}
+          </span>
+        )}
+        {!free && metaText && <span className="folder-meta pdf-meta">{metaText}</span>}
+      </span>
+    </div>
   );
 }
 
@@ -728,6 +909,13 @@ export function CardView({ card, columnId, free }: CardViewProps) {
       useWorkspace.getState().openDoc(card.id);
       return;
     }
+    if (card.type === "pdf") {
+      if (target?.closest(".folder-label, .folder-rename-input, .folder-text")) return;
+      event.preventDefault();
+      event.stopPropagation();
+      useWorkspace.getState().openPdf(card.id);
+      return;
+    }
     if (card.type !== "folder") return;
     // Double-clicking the name is for selecting text while renaming, not for entering the folder.
     if (target?.closest(".folder-label, .folder-rename-input, .folder-text")) return;
@@ -736,9 +924,12 @@ export function CardView({ card, columnId, free }: CardViewProps) {
     useWorkspace.getState().enterFolder(card.id);
   };
 
+  const isTileCard = card.type === "folder" || card.type === "pdf";
+  const isEpub = card.type === "pdf" && fileFormatOf(card) === "epub";
+
   return (
     <article
-      className={`card card-${card.type} bg-${card.color}${card.type === "folder" ? " folder-card" : ""}`}
+      className={`card card-${card.type} bg-${card.color}${isTileCard ? " folder-card" : ""}${card.type === "pdf" ? " pdf-card" : ""}${isEpub ? " is-epub" : ""}`}
       data-card-id={card.id}
       data-card-type={card.type}
       onDoubleClick={handleDoubleClick}
@@ -752,6 +943,7 @@ export function CardView({ card, columnId, free }: CardViewProps) {
         {card.type === "image" && <ImageCardView card={card} columnId={columnId} />}
         {card.type === "folder" && <FolderCardView card={card} columnId={columnId} />}
         {card.type === "doc" && <DocCardView card={card} columnId={columnId} />}
+        {card.type === "pdf" && <PdfCardView card={card} columnId={columnId} free={free} />}
       </div>
     </article>
   );

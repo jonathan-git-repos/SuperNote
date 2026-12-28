@@ -13,11 +13,16 @@ import {
 import {
   ArrowLeft,
   Bold,
+  BookOpen,
   Check,
+  ChevronDown,
   Code2,
+  Columns2,
   Copy,
   Eye,
   FileCode2,
+  FilePlus2,
+  FileText,
   Heading1,
   Heading2,
   Heading3,
@@ -37,10 +42,12 @@ import {
   Sigma,
   Strikethrough,
   Table2,
+  X,
 } from "lucide-react";
 import { Crepe, CrepeFeature } from "@milkdown/crepe";
 import { commandsCtx, editorViewCtx } from "@milkdown/kit/core";
 import type { Ctx } from "@milkdown/kit/ctx";
+import { insert } from "@milkdown/kit/utils";
 import {
   addBlockTypeCommand,
   codeBlockSchema,
@@ -67,6 +74,7 @@ import {
   docAssetPlaceholder,
   extractDocHeadings,
 } from "../lib/markdown";
+import { fileFormatLabel, fileFormatOf, listSiblingDocs, listSiblingPdfs, parsePdfCitationUrl } from "../lib/pdf";
 import { selectCurrentBoard, useWorkspace } from "../store/useWorkspace";
 import { ContextMenu } from "./Overlays";
 
@@ -259,10 +267,22 @@ interface MenuEntry {
   icon: ReactNode;
 }
 
-export function DocPage({ card, columnId }: { card: DocCard; columnId?: string }) {
+export function DocPage({
+  card,
+  columnId,
+  splitMode = false,
+  onClosePane,
+}: {
+  card: DocCard;
+  columnId?: string;
+  splitMode?: boolean;
+  onClosePane?: () => void;
+}) {
   void columnId;
   const st = useWorkspace.getState;
+  const board = useWorkspace(selectCurrentBoard);
   const saveStatus = useWorkspace((s) => s.saveStatus);
+  const pendingDocInsert = useWorkspace((s) => s.pendingDocInsert);
   const pageRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const toolbarDockRef = useRef<HTMLDivElement>(null);
@@ -270,6 +290,8 @@ export function DocPage({ card, columnId }: { card: DocCard; columnId?: string }
   const sourceRef = useRef<HTMLTextAreaElement>(null);
   const crepeRef = useRef<Crepe | null>(null);
   const disposedRef = useRef(false);
+  const hasInteractedRef = useRef(false);
+  const switcherRef = useRef<HTMLDivElement>(null);
 
   const [ready, setReady] = useState(false);
   const [dragOver, setDragOver] = useState(false);
@@ -280,6 +302,28 @@ export function DocPage({ card, columnId }: { card: DocCard; columnId?: string }
   const [showCompactTitle, setShowCompactTitle] = useState(false);
   const [activeHeadingIdx, setActiveHeadingIdx] = useState<number>(0);
   const [copied, setCopied] = useState(false);
+  const [switcherOpen, setSwitcherOpen] = useState(false);
+
+  const siblingDocs = useMemo(() => (board ? listSiblingDocs(board) : []), [board]);
+  const siblingPdfs = useMemo(() => (board ? listSiblingPdfs(board) : []), [board]);
+
+  useEffect(() => {
+    if (!switcherOpen) return;
+    const onDown = (event: PointerEvent): void => {
+      if (switcherRef.current && !switcherRef.current.contains(event.target as Node)) {
+        setSwitcherOpen(false);
+      }
+    };
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key === "Escape") setSwitcherOpen(false);
+    };
+    window.addEventListener("pointerdown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("pointerdown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [switcherOpen]);
 
   const modeRef = useRef(mode);
   modeRef.current = mode;
@@ -436,6 +480,106 @@ export function DocPage({ card, columnId }: { card: DocCard; columnId?: string }
       /* ignore */
     }
   }, [card.markdown, ready, mode]);
+
+  // Insert PDF++ citations requested from the PDF reader into this Document at cursor or end.
+  useEffect(() => {
+    if (!pendingDocInsert || pendingDocInsert.docId !== card.id) return;
+    const { markdown: snippet, inline } = pendingDocInsert;
+    st().clearPendingDocInsert();
+
+    if (modeRef.current === "source") {
+      const el = sourceRef.current;
+      const current = card.markdown;
+      if (el) {
+        const start = el.selectionStart ?? current.length;
+        const end = el.selectionEnd ?? current.length;
+        const sepBefore = !inline && start > 0 && !current.slice(0, start).endsWith("\n\n") ? "\n\n" : "";
+        const sepAfter = !inline ? "\n\n" : " ";
+        const text = `${sepBefore}${snippet}${sepAfter}`;
+        const next = current.slice(0, start) + text + current.slice(end);
+        st().updateDoc(card.id, { markdown: next });
+        window.requestAnimationFrame(() => {
+          el.focus();
+          const caret = start + text.length;
+          el.setSelectionRange(caret, caret);
+        });
+      } else {
+        const prefix = current.trimEnd() ? `${current.trimEnd()}\n\n` : "";
+        st().updateDoc(card.id, { markdown: `${prefix}${snippet}\n` });
+      }
+      return;
+    }
+
+    const crepe = crepeRef.current;
+    if (!ready || !crepe) {
+      const prefix = card.markdown.trimEnd() ? `${card.markdown.trimEnd()}\n\n` : "";
+      st().updateDoc(card.id, { markdown: `${prefix}${snippet}\n` });
+      return;
+    }
+
+    try {
+      crepe.editor.action((ctx) => {
+        const view = ctx.get(editorViewCtx);
+        const { state } = view;
+        // If the user hasn't placed a cursor in this document yet, append cleanly at the end.
+        if (!hasInteractedRef.current) {
+          const endPos = state.doc.content.size;
+          const sel = TextSelection.near(state.doc.resolve(endPos), -1);
+          view.dispatch(state.tr.setSelection(sel));
+        } else if (!state.selection.empty) {
+          // Never overwrite highlighted text when inserting a PDF citation — collapse to the end.
+          const sel = TextSelection.near(state.doc.resolve(state.selection.to), 1);
+          view.dispatch(state.tr.setSelection(sel));
+        }
+        insert(inline ? `${snippet} ` : `\n\n${snippet}\n\n`, Boolean(inline))(ctx);
+        try {
+          const updated = crepe.getMarkdown();
+          if (!sameDoc(updated, card.markdown)) st().updateDoc(card.id, { markdown: updated });
+        } catch {
+          /* ignore */
+        }
+        view.dispatch(view.state.tr.scrollIntoView());
+      });
+    } catch (error) {
+      console.error("[SuperNote] Failed to insert PDF citation into Crepe:", error);
+      const prefix = card.markdown.trimEnd() ? `${card.markdown.trimEnd()}\n\n` : "";
+      st().updateDoc(card.id, { markdown: `${prefix}${snippet}\n` });
+    }
+  }, [pendingDocInsert, card.id, card.markdown, ready]);
+
+  // Intercept clicks on PDF/EPUB citation links (#pdf=... or #file=...) to jump directly to the highlight.
+  useEffect(() => {
+    const page = pageRef.current;
+    if (!page) return;
+    const onPointerDown = (event: PointerEvent): void => {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest(".ProseMirror")) {
+        hasInteractedRef.current = true;
+      }
+      const anchor = target?.closest<HTMLAnchorElement>('a[href*="#pdf="], a[href*="#file="]');
+      if (!anchor) return;
+      const parsed = parsePdfCitationUrl(anchor.getAttribute("href"));
+      if (!parsed) return;
+      // Stop Milkdown's link tooltip from intercepting the click when jumping to a file citation.
+      event.preventDefault();
+      event.stopPropagation();
+      st().jumpToPdfCitation(parsed.pdfId, parsed.page, parsed.annotationId);
+    };
+    const onClick = (event: MouseEvent): void => {
+      const anchor = (event.target as HTMLElement | null)?.closest<HTMLAnchorElement>('a[href*="#pdf="], a[href*="#file="]');
+      if (!anchor) return;
+      const parsed = parsePdfCitationUrl(anchor.getAttribute("href"));
+      if (!parsed) return;
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    page.addEventListener("pointerdown", onPointerDown, true);
+    page.addEventListener("click", onClick, true);
+    return () => {
+      page.removeEventListener("pointerdown", onPointerDown, true);
+      page.removeEventListener("click", onClick, true);
+    };
+  }, []);
 
   // Switch seamlessly between WYSIWYG and Markdown source mode.
   const toggleMode = useCallback(() => {
@@ -890,23 +1034,141 @@ export function DocPage({ card, columnId }: { card: DocCard; columnId?: string }
   return (
     <div
       ref={pageRef}
-      className={`doc-page${dragOver ? " is-dragover" : ""}${prefs.wide ? " is-wide" : ""}${prefs.outlineOpen ? " has-outline" : ""}`}
+      className={`doc-page${splitMode ? " is-split" : ""}${dragOver ? " is-dragover" : ""}${prefs.wide && !splitMode ? " is-wide" : ""}${prefs.outlineOpen ? " has-outline" : ""}`}
       role="region"
       aria-label={tr("Document: ", "笔记：") + (card.title || tr("Untitled document", "未命名笔记"))}
       style={editorStyle}
     >
       <header className="doc-header">
         <div className="doc-header-left">
-          <button type="button" className="doc-back-btn" title={tr("Save and return to the board", "保存并返回画板")} onClick={() => st().closeDoc()}>
-            <ArrowLeft size={15} />
-            <span>{tr("Back to board", "返回画板")}</span>
-          </button>
-          <span className={`doc-compact-title${showCompactTitle ? " is-visible" : ""}`}>
-            {card.title || tr("Untitled document", "未命名笔记")}
-          </span>
+          {!splitMode ? (
+            <button type="button" className="doc-back-btn" title={tr("Save and return to the board", "保存并返回画板")} onClick={() => st().closeDoc()}>
+              <ArrowLeft size={15} />
+              <span>{tr("Back to board", "返回画板")}</span>
+            </button>
+          ) : (
+            <div ref={switcherRef} className="pdf-split-picker doc-split-switcher">
+              <button
+                type="button"
+                className="doc-ctrl-btn pdf-split-trigger"
+                aria-expanded={switcherOpen}
+                title={tr("Switch to another document on this board", "切换当前画布上的其他笔记")}
+                onClick={() => setSwitcherOpen((v) => !v)}
+              >
+                <FileText size={14} />
+                <span className="pdf-split-trigger-label">
+                  {card.title || tr("Untitled document", "未命名笔记")}
+                </span>
+                <ChevronDown size={13} />
+              </button>
+              {switcherOpen && (
+                <div className="pdf-doc-dropdown is-left" role="menu">
+                  <div className="pdf-doc-dropdown-head">
+                    <span>{tr("Documents on this board", "当前画布上的笔记")}</span>
+                    <small>{siblingDocs.length}</small>
+                  </div>
+                  <div className="pdf-doc-dropdown-list">
+                    {siblingDocs.map((item) => {
+                      const active = item.card.id === card.id;
+                      return (
+                        <button
+                          key={item.card.id}
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={active}
+                          className={`pdf-doc-option${active ? " is-active" : ""}`}
+                          onClick={() => {
+                            st().setSplitDoc(item.card.id);
+                            setSwitcherOpen(false);
+                          }}
+                        >
+                          <FileText size={14} className="pdf-doc-option-icon" />
+                          <span className="pdf-doc-option-info">
+                            <span className="pdf-doc-option-title">
+                              {item.card.title || tr("Untitled document", "未命名笔记")}
+                            </span>
+                            {item.columnTitle && <span className="pdf-doc-option-col">{item.columnTitle}</span>}
+                          </span>
+                          {active && <Check size={14} className="pdf-doc-option-check" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="pdf-doc-dropdown-foot">
+                    <button
+                      type="button"
+                      className="pdf-doc-action primary"
+                      onClick={() => {
+                        st().createSplitDoc();
+                        setSwitcherOpen(false);
+                      }}
+                    >
+                      <FilePlus2 size={14} />
+                      <span>{tr("New document on this board", "在当前画布新建笔记")}</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+          {!splitMode && (
+            <span className={`doc-compact-title${showCompactTitle ? " is-visible" : ""}`}>
+              {card.title || tr("Untitled document", "未命名笔记")}
+            </span>
+          )}
         </div>
 
         <div className="doc-header-right">
+          {!splitMode && siblingPdfs.length > 0 && (
+            <div ref={switcherRef} className="pdf-split-picker">
+              <button
+                type="button"
+                className="doc-ctrl-btn"
+                aria-expanded={switcherOpen}
+                title={tr("Open a sibling PDF or EPUB from this board side-by-side", "分栏打开同级画布上的 PDF 或 EPUB 文件")}
+                onClick={() => setSwitcherOpen((v) => !v)}
+              >
+                <Columns2 size={14} />
+                <span>{tr("Split File", "分栏文件")}</span>
+                <ChevronDown size={13} />
+              </button>
+              {switcherOpen && (
+                <div className="pdf-doc-dropdown" role="menu">
+                  <div className="pdf-doc-dropdown-head">
+                    <span>{tr("Files on this board", "当前画布上的文件")}</span>
+                    <small>{siblingPdfs.length}</small>
+                  </div>
+                  <div className="pdf-doc-dropdown-list">
+                    {siblingPdfs.map((item) => {
+                      const fmt = fileFormatOf(item.card);
+                      return (
+                        <button
+                          key={item.card.id}
+                          type="button"
+                          className="pdf-doc-option"
+                          onClick={() => {
+                            st().openPdf(item.card.id, { docId: card.id });
+                            setSwitcherOpen(false);
+                          }}
+                        >
+                          <BookOpen size={14} className="pdf-doc-option-icon" />
+                          <span className="pdf-doc-option-info">
+                            <span className="pdf-doc-option-title">
+                              {item.card.title || tr("Untitled file", "未命名文件")}
+                            </span>
+                            <span className="pdf-doc-option-col">
+                              {fileFormatLabel(fmt)}{item.columnTitle ? ` · ${item.columnTitle}` : ""}
+                            </span>
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
           <span className={`doc-status-pill is-${saveStatus}`} title={tr("Saved locally. Press Ctrl+S to save now.", "自动保存到本地 · Ctrl+S 立即保存")}>
             <span className="doc-status-dot" aria-hidden="true" />
             <span>{saveStatus === "saved" ? tr("Saved", "已保存") : saveStatus === "saving" ? tr("Saving", "保存中") : tr("Save failed", "保存失败")}</span>
@@ -922,7 +1184,7 @@ export function DocPage({ card, columnId }: { card: DocCard; columnId?: string }
             onClick={() => updatePrefs({ outlineOpen: !prefs.outlineOpen })}
           >
             <ListTree size={15} />
-            <span>{tr("Outline", "目录")}</span>
+            {!splitMode && <span>{tr("Outline", "目录")}</span>}
             {headings.length > 0 && <small className="doc-ctrl-badge">{headings.length}</small>}
           </button>
 
@@ -933,7 +1195,7 @@ export function DocPage({ card, columnId }: { card: DocCard; columnId?: string }
             onClick={() => void pickAndInsertImage()}
           >
             <ImagePlus size={15} />
-            <span>{tr("Image", "插图")}</span>
+            {!splitMode && <span>{tr("Image", "插图")}</span>}
           </button>
 
           <button
@@ -944,21 +1206,24 @@ export function DocPage({ card, columnId }: { card: DocCard; columnId?: string }
             onClick={toggleMode}
           >
             {mode === "source" ? <Eye size={15} /> : <FileCode2 size={15} />}
-            <span>{mode === "source" ? tr("Visual", "阅读编排") : tr("Source", "源码")}</span>
+            {!splitMode && <span>{mode === "source" ? tr("Visual", "阅读编排") : tr("Source", "源码")}</span>}
           </button>
 
-          <span className="doc-header-sep" />
-
-          <button
-            type="button"
-            className={`doc-ctrl-btn icon-only${prefs.wide ? " is-active" : ""}`}
-            title={prefs.wide ? tr("Switch to reading width", "切换到舒适阅读宽度") : tr("Switch to wide view", "切换到宽幅页面")}
-            aria-label={prefs.wide ? tr("Reading width", "舒适宽度") : tr("Wide view", "宽幅页面")}
-            aria-pressed={prefs.wide}
-            onClick={() => updatePrefs({ wide: !prefs.wide })}
-          >
-            <MoveHorizontal size={15} />
-          </button>
+          {!splitMode && (
+            <>
+              <span className="doc-header-sep" />
+              <button
+                type="button"
+                className={`doc-ctrl-btn icon-only${prefs.wide ? " is-active" : ""}`}
+                title={prefs.wide ? tr("Switch to reading width", "切换到舒适阅读宽度") : tr("Switch to wide view", "切换到宽幅页面")}
+                aria-label={prefs.wide ? tr("Reading width", "舒适宽度") : tr("Wide view", "宽幅页面")}
+                aria-pressed={prefs.wide}
+                onClick={() => updatePrefs({ wide: !prefs.wide })}
+              >
+                <MoveHorizontal size={15} />
+              </button>
+            </>
+          )}
 
           <div className="doc-fontsize-group" role="group" aria-label={tr("Text size", "正文字号")}>
             <button
@@ -993,6 +1258,18 @@ export function DocPage({ card, columnId }: { card: DocCard; columnId?: string }
           >
             {copied ? <Check size={15} /> : <Copy size={14} />}
           </button>
+
+          {splitMode && onClosePane && (
+            <button
+              type="button"
+              className="doc-ctrl-btn icon-only"
+              title={tr("Close document pane", "关闭笔记分栏")}
+              aria-label={tr("Close document pane", "关闭笔记分栏")}
+              onClick={onClosePane}
+            >
+              <X size={15} />
+            </button>
+          )}
         </div>
 
         <div className="doc-read-progress" aria-hidden="true">

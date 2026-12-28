@@ -247,6 +247,8 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
   const selectedConnectorIds = useWorkspace((s) => s.selectedConnectorIds);
   const panMode = useWorkspace((s) => s.panMode);
   const openDocId = useWorkspace((s) => s.openDocId);
+  const openPdfId = useWorkspace((s) => s.openPdfId);
+  const readerOpen = openDocId !== null || openPdfId !== null;
   const stageRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
   const worldRef = useRef<HTMLDivElement>(null);
@@ -370,24 +372,24 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
     const indicator = createDropIndicator();
     let depth = 0;
 
-    // Drags that happen inside the full-page note editor must not light up the canvas drop hint.
-    const fromDocPage = (event: DragEvent): boolean =>
-      Boolean((event.target as HTMLElement | null)?.closest?.(".doc-page"));
+    // Drags that happen inside the full-page note/PDF editor must not light up the canvas drop hint.
+    const fromReaderPage = (event: DragEvent): boolean =>
+      Boolean((event.target as HTMLElement | null)?.closest?.(".doc-page, .pdf-page, .reader-split-shell"));
     const onDragEnter = (event: DragEvent): void => {
-      if (!hasFiles(event) || fromDocPage(event)) return;
+      if (!hasFiles(event) || fromReaderPage(event)) return;
       event.preventDefault();
       depth += 1;
       setFileDragging(true);
     };
     const onDragOver = (event: DragEvent): void => {
-      if (!hasFiles(event) || fromDocPage(event)) return;
+      if (!hasFiles(event) || fromReaderPage(event)) return;
       event.preventDefault();
       if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
       if (insideCanvas(event.clientX, event.clientY)) indicator.show(probeDrop(event.clientX, event.clientY, null));
       else indicator.clear();
     };
     const onDragLeave = (event: DragEvent): void => {
-      if (!hasFiles(event) || fromDocPage(event)) return;
+      if (!hasFiles(event) || fromReaderPage(event)) return;
       depth = Math.max(0, depth - 1);
       if (depth === 0) {
         setFileDragging(false);
@@ -395,7 +397,7 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
       }
     };
     const onDrop = (event: DragEvent): void => {
-      if (!hasFiles(event) || fromDocPage(event)) return;
+      if (!hasFiles(event) || fromReaderPage(event)) return;
       event.preventDefault();
       depth = 0;
       setFileDragging(false);
@@ -440,10 +442,48 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
           useWorkspace.getState().showToast(tr("Supported images: PNG, JPG, GIF, WebP, SVG, BMP and AVIF", "只支持图片文件：png / jpg / gif / webp / svg / bmp / avif"));
           return;
         }
-        let added = 0;
+        let addedImages = 0;
+        let addedFiles = 0;
         let skipped = 0;
         for (const file of files) {
           const filePath = api?.files.getPath(file) ?? "";
+          const isDocFile =
+            /\.(?:pdf|epub)$/i.test(file.name) ||
+            /\.(?:pdf|epub)$/i.test(filePath) ||
+            file.type === "application/pdf" ||
+            file.type === "application/epub+zip";
+          if (isDocFile) {
+            let importedFile: { asset: string; name: string } | null = null;
+            try {
+              if (filePath && (api?.assets.importFile || api?.assets.importPdf)) {
+                importedFile = api.assets.importFile
+                  ? await api.assets.importFile(filePath)
+                  : await api.assets.importPdf(filePath);
+              } else if (api?.assets.importFileData || api?.assets.importPdfData) {
+                const bytes = new Uint8Array(await file.arrayBuffer());
+                const fallbackName = file.name || (file.type === "application/epub+zip" ? "book.epub" : "document.pdf");
+                importedFile = api.assets.importFileData
+                  ? await api.assets.importFileData(bytes, fallbackName)
+                  : await api.assets.importPdfData(bytes, fallbackName);
+              }
+            } catch (error) {
+              console.error(tr("[SuperNote] File import failed", "[SuperNote] 导入文件失败"), error);
+            }
+            if (!importedFile) {
+              skipped += 1;
+              continue;
+            }
+            const ws = useWorkspace.getState();
+            const addedTotal = addedImages + addedFiles;
+            if (target.kind === "column") {
+              await ws.addCardToColumn(target.columnId, "pdf", target.index + addedTotal, importedFile.asset, importedFile.name);
+            } else {
+              const spread = (addedTotal * 28) / cam.zoom;
+              await ws.addFreeCardAt("pdf", worldX + spread, worldY + spread, importedFile.asset, importedFile.name);
+            }
+            addedFiles += 1;
+            continue;
+          }
           if (!filePath) {
             skipped += 1;
             continue;
@@ -459,26 +499,44 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
             continue;
           }
           const ws = useWorkspace.getState();
+          const addedTotal = addedImages + addedFiles;
           if (target.kind === "column") {
-            await ws.addCardToColumn(target.columnId, "image", target.index + added, imported.asset);
+            await ws.addCardToColumn(target.columnId, "image", target.index + addedTotal, imported.asset);
           } else {
-            // Several images dropped together are fanned out slightly so they don't stack exactly.
-            const spread = (added * 28) / cam.zoom;
+            // Several items dropped together are fanned out slightly so they don't stack exactly.
+            const spread = (addedTotal * 28) / cam.zoom;
             await ws.addFreeCardAt("image", worldX + spread, worldY + spread, imported.asset);
           }
-          added += 1;
+          addedImages += 1;
         }
         const current = useWorkspace.getState();
-        if (added > 0) {
-          current.showToast(
-            skipped > 0
-              ? (isChinese() ? `已添加 ${added} 张图片，${skipped} 个文件不是支持的图片` : `Images added: ${added} · Unsupported files: ${skipped}`)
-              : added === 1
-                ? tr("Image added. Drag to move it or add a caption below.", "已添加图片 · 在图片下方写说明，按住图片即可拖动")
-                : (isChinese() ? `已添加 ${added} 张图片，已自动错开摆放` : `Added and staggered ${added} images`),
-          );
+        const totalAdded = addedImages + addedFiles;
+        if (totalAdded > 0) {
+          if (addedFiles > 0 && addedImages === 0) {
+            current.showToast(
+              skipped > 0
+                ? (isChinese() ? `已添加 ${addedFiles} 个文件，${skipped} 个文件不受支持` : `Files added: ${addedFiles} · Unsupported files: ${skipped}`)
+                : addedFiles === 1
+                  ? tr("File added. Double-click to read, annotate and split with a document.", "已添加文件 · 双击打开阅读、批注与分栏笔记")
+                  : (isChinese() ? `已添加 ${addedFiles} 个文件` : `Added ${addedFiles} files`),
+            );
+          } else if (addedImages > 0 && addedFiles === 0) {
+            current.showToast(
+              skipped > 0
+                ? (isChinese() ? `已添加 ${addedImages} 张图片，${skipped} 个文件不是支持的格式` : `Images added: ${addedImages} · Unsupported files: ${skipped}`)
+                : addedImages === 1
+                  ? tr("Image added. Drag to move it or add a caption below.", "已添加图片 · 在图片下方写说明，按住图片即可拖动")
+                  : (isChinese() ? `已添加 ${addedImages} 张图片，已自动错开摆放` : `Added and staggered ${addedImages} images`),
+            );
+          } else {
+            current.showToast(
+              isChinese()
+                ? `已添加 ${addedFiles} 个文件和 ${addedImages} 张图片`
+                : `Added ${addedFiles} files and ${addedImages} images`,
+            );
+          }
         } else if (skipped > 0) {
-          current.showToast(tr("Supported images: PNG, JPG, GIF, WebP, SVG, BMP and AVIF", "只支持图片文件：png / jpg / gif / webp / svg / bmp / avif"));
+          current.showToast(tr("Supported files: PDF, EPUB and images (PNG, JPG, GIF, WebP, SVG, BMP, AVIF)", "支持的文件格式：PDF、EPUB 以及图片（png / jpg / gif / webp / svg / bmp / avif）"));
         }
       })();
     };
@@ -502,11 +560,11 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
     const onClipboard = (event: ClipboardEvent): void => {
       const state = useWorkspace.getState();
       const canvas = canvasRef.current;
-      if (!canvas || !state.doc || state.view !== "board" || state.openDocId !== null ||
+      if (!canvas || !state.doc || state.view !== "board" || state.openDocId !== null || state.openPdfId !== null ||
           document.querySelector('.dialog-overlay, .day-editor[open]')) return;
       const target = event.target instanceof Element ? event.target : null;
       const active = document.activeElement instanceof Element ? document.activeElement : null;
-      const editing = "input, textarea, [contenteditable='true'], .doc-page, .day-editor";
+      const editing = "input, textarea, [contenteditable='true'], .doc-page, .pdf-page, .reader-split-shell, .day-editor";
       if (target?.closest(editing) || active?.closest(editing)) return;
       const data = event.clipboardData;
       if (!data || event.defaultPrevented) return;
@@ -552,7 +610,7 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
       const y = (canvas.clientHeight / 2 - cam.y) / cam.zoom;
       const sameBoard = () => {
         const now = useWorkspace.getState();
-        return now.view === "board" && now.openDocId === null && now.info?.workspaceDir === workspaceDir &&
+        return now.view === "board" && now.openDocId === null && now.openPdfId === null && now.info?.workspaceDir === workspaceDir &&
           now.doc && now.doc.id + "/" + now.pathIds.join("/") === boardKey;
       };
       void (async () => {
@@ -637,7 +695,7 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.code !== "Space" || isEditable(event.target) || (event.target as HTMLElement)?.closest?.(".card-calendar button")) return;
       const state = useWorkspace.getState();
-      if (state.view !== "board" || state.openDocId !== null) return;
+      if (state.view !== "board" || state.openDocId !== null || state.openPdfId !== null) return;
       event.preventDefault();
       setSpaceHeld(true);
     };
@@ -664,9 +722,9 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
       if (event.key === "Enter" && target?.closest(".card-calendar button")) return;
       const state = useWorkspace.getState();
       if (state.view !== "board" || !state.doc) return;
-      // The full-page note editor covers the board: canvas shortcuts (Delete, undo, arrows…) must not
+      // The full-page note/PDF editor covers the board: canvas shortcuts (Delete, undo, arrows…) must not
       // delete or move the card sitting underneath the page.
-      if (state.openDocId !== null || target?.closest(".doc-page")) return;
+      if (state.openDocId !== null || state.openPdfId !== null || target?.closest(".doc-page, .pdf-page, .reader-split-shell")) return;
       const mod = event.ctrlKey || event.metaKey;
       if (mod && event.key.toLowerCase() === "z") {
         event.preventDefault();
@@ -728,6 +786,9 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
         } else if (card?.type === "doc") {
           event.preventDefault();
           state.openDoc(card.id);
+        } else if (card?.type === "pdf") {
+          event.preventDefault();
+          state.openPdf(card.id);
         }
         return;
       }
@@ -1066,7 +1127,7 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
 
   const measureFreeBox = useCallback((free: FreeCard): LayoutBox => {
     const el = worldRef.current?.querySelector<HTMLElement>(`.free-card[data-free-id="${free.card.id}"]`);
-    const isFolder = free.card.type === "folder";
+    const isFolder = free.card.type === "folder" || free.card.type === "pdf";
     const width = el?.offsetWidth || free.width || 288;
     const visibleWidth = isFolder ? el?.querySelector<HTMLElement>(".folder-tile")?.offsetWidth || 92 : width;
     return {
@@ -1099,9 +1160,9 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
         return { x, y };
       }
       targets ??= [...current.freeCards.map(measureFreeBox), ...current.columns.map(measureColumnBox)];
-      const isFolder = type === "folder";
+      const isFolder = type === "folder" || type === "pdf";
       const width = isFolder ? 92 : type === "note" || type === "image" ? NOTE_WIDTH : COLUMN_WIDTH;
-      const heights = { column: 126, note: 52, folder: 120, todo: 112, image: 220, link: 160, calendar: 310, doc: 168 };
+      const heights = { column: 126, note: 52, folder: 120, pdf: 120, todo: 112, image: 220, link: 160, calendar: 310, doc: 168 };
       const box = { id: "new", x: x - (type === "column" ? 28 : width / 2),
         y: y - (type === "column" ? 20 : isFolder ? 50 : 46), width, height: heights[type], isFolder };
       const snap = snapDrag(box, targets, cam.zoom, false);
@@ -1286,7 +1347,7 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
       for (const el of cardNodes) {
         const id = el.dataset.freeId;
         if (!id) continue;
-        const target = el.classList.contains("free-folder")
+        const target = el.classList.contains("free-folder") || el.classList.contains("free-pdf")
           ? el.querySelector<HTMLElement>(".folder-tile") ?? el
           : el;
         const r = target.getBoundingClientRect();
@@ -1569,7 +1630,7 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
     if (!slot || !cardEl) return;
     const zoom = selectCamera(state0)?.zoom ?? 1;
     const others = [...boardNow.freeCards.map(measureFreeBox), ...boardNow.columns.map(measureColumnBox)];
-    const folder = loc.card.type === "folder";
+    const folder = loc.card.type === "folder" || loc.card.type === "pdf";
     const freeWidth = folder ? FOLDER_SIZE : loc.card.type === "note" || loc.card.type === "image"
       ? loc.card.columnWidth ?? NOTE_WIDTH : COLUMN_WIDTH;
     let placement: Point | null = null;
@@ -1806,7 +1867,7 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
         />
       )}
 
-      {multiCount >= 2 && openDocId === null && (
+      {multiCount >= 2 && !readerOpen && (
         <div className="arrange-bar" role="toolbar" aria-label={tr("Layout", "布局编排")}>
           <span className="arrange-count">{multiCount} {tr("selected", "项已选")}</span>
           <span className="arrange-sep" />
@@ -1921,7 +1982,7 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
       {fileDragging && (
         <div className="file-drop-hint" role="status">
           <ImagePlus size={16} />
-          <span>{tr("Drop to add images", "松开鼠标，把图片放到画布上")}</span>
+          <span>{tr("Drop to add PDF / EPUB files or images", "松开鼠标，把 PDF / EPUB 文件或图片放到画布上")}</span>
         </div>
       )}
 

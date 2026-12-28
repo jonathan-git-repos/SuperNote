@@ -10,7 +10,10 @@ import type {
   Connector,
   ConnectorLineStyle,
   ConnectorSide,
+  FileFormat,
   MilaBridge,
+  PdfAnnotation,
+  PdfHighlightColor,
   Selection,
   ThemeMode,
   WorkspaceIndex,
@@ -28,6 +31,7 @@ import {
   createImage,
   createLink,
   createNote,
+  createPdf,
   createTodo,
   currentBoard,
   findCardInBoard,
@@ -43,6 +47,7 @@ import {
   topColumnY,
   uid,
 } from "../lib/model";
+import { findPdfInTree, inferFileFormat, pdfTitleFromName } from "../lib/pdf";
 import { buildBlankBoard } from "../lib/templates";
 import { snapColumnPosition } from "../lib/columnSnap";
 
@@ -60,6 +65,20 @@ export interface FocusRequest {
 export interface ToastState {
   id: number;
   message: string;
+}
+
+export interface PdfJumpTarget {
+  pdfId: string;
+  page: number;
+  annotationId?: string;
+  nonce: number;
+}
+
+export interface PendingDocInsert {
+  docId: string;
+  markdown: string;
+  inline?: boolean;
+  nonce: number;
 }
 
 interface HistoryState {
@@ -96,6 +115,12 @@ interface StoreState {
   viewport: { w: number; h: number };
   /** Id of the long-form note (doc card) currently open in its own full page editor, if any. */
   openDocId: string | null;
+  /** Id of the PDF card currently open in the PDF reader & annotator, if any. */
+  openPdfId: string | null;
+  /** One-shot navigation request for jumping the PDF reader to a page/annotation. */
+  pdfJumpTarget: PdfJumpTarget | null;
+  /** One-shot Markdown citation insertion request targeted at an open DocPage. */
+  pendingDocInsert: PendingDocInsert | null;
 
   init: () => Promise<void>;
   setViewport: (w: number, h: number) => void;
@@ -141,16 +166,55 @@ interface StoreState {
   /** Open a doc card in the separate full-page note editor. */
   openDoc: (cardId: string) => void;
   closeDoc: () => void;
+  /** Open a PDF card in the PDF reader (optionally alongside a sibling doc or jumping to a page/annotation). */
+  openPdf: (cardId: string, options?: { docId?: string | null; page?: number; annotationId?: string }) => void;
+  closePdf: () => void;
+  closeAllReaders: () => void;
+  setSplitDoc: (docId: string | null) => void;
+  createSplitDoc: (title?: string) => string | null;
+  jumpToPdfCitation: (pdfId: string, page: number, annotationId?: string) => boolean;
+  clearPdfJumpTarget: () => void;
+  citeToDoc: (docId: string, markdown: string, inline?: boolean) => void;
+  clearPendingDocInsert: () => void;
+  addPdfAnnotation: (
+    pdfId: string,
+    input: Omit<PdfAnnotation, "id" | "createdAt" | "updatedAt">,
+  ) => PdfAnnotation | null;
+  updatePdfAnnotation: (
+    pdfId: string,
+    annotationId: string,
+    patch: Partial<Pick<PdfAnnotation, "note" | "color" | "quote">>,
+    textEdit?: boolean,
+  ) => boolean;
+  deletePdfAnnotation: (pdfId: string, annotationId: string) => boolean;
+  updatePdfMeta: (
+    pdfId: string,
+    patch: { title?: string; pageCount?: number; lastPage?: number; lastChapter?: number; asset?: string; fileName?: string; format?: FileFormat },
+    silent?: boolean,
+  ) => void;
+  choosePdfForCard: (cardId: string, columnId?: string) => Promise<void>;
   renameCurrentBoard: (title: string) => void;
   addFreeNoteAt: (worldX: number, worldY: number) => void;
   addAtCenter: (type: ToolCardType | "column") => Promise<void>;
   /**
    * Drop a new card at a world point on the free canvas (centred on the pointer).
-   * For image cards, pass `presetAsset` when the file was already imported (e.g. dropped from Explorer).
+   * For image/pdf cards, pass `presetAsset` (and optional `presetName`) when already imported.
    */
-  addFreeCardAt: (type: ToolCardType, worldX: number, worldY: number, presetAsset?: string) => Promise<void>;
+  addFreeCardAt: (
+    type: ToolCardType,
+    worldX: number,
+    worldY: number,
+    presetAsset?: string,
+    presetName?: string,
+  ) => Promise<void>;
   /** Add a card to a column; `index` is the slot (before the card currently at that index), omitted = append. */
-  addCardToColumn: (columnId: string, type: ToolCardType, index?: number, presetAsset?: string) => Promise<void>;
+  addCardToColumn: (
+    columnId: string,
+    type: ToolCardType,
+    index?: number,
+    presetAsset?: string,
+    presetName?: string,
+  ) => Promise<void>;
   /** Create a column with its top-left corner near a world point (toolbar drag & drop). */
   addColumnAt: (worldX: number, worldY: number, positioned?: boolean) => void;
   addColumnAtEnd: () => void;
@@ -218,6 +282,8 @@ let toastTimer: number | null = null;
 let changeVersion = 0;
 let savedVersion = 0;
 let focusNonce = 0;
+let pdfJumpNonce = 0;
+let docInsertNonce = 0;
 let inFlightSave: Promise<void> | null = null;
 let needsAnotherSave = false;
 
@@ -262,7 +328,12 @@ async function flushSaveQueue(): Promise<void> {
 }
 
 /** Shared defaults for the temporary preview and the committed card. */
-export function createToolCard(type: ToolCardType, asset = ""): { card: Card; focusField: FocusRequest["field"] | null } {
+export function createToolCard(
+  type: ToolCardType,
+  asset = "",
+  fileName = "",
+  format?: FileFormat,
+): { card: Card; focusField: FocusRequest["field"] | null } {
   switch (type) {
     case "note":
       return { card: createNote("", "", "white"), focusField: "body" };
@@ -278,25 +349,42 @@ export function createToolCard(type: ToolCardType, asset = ""): { card: Card; fo
       return { card: createDoc("", "", "white"), focusField: "title" };
     case "image":
       return { card: createImage(asset, "", "white"), focusField: null };
+    case "pdf":
+      return { card: createPdf(asset, "", fileName, "white", format), focusField: null };
   }
 }
 
-async function buildToolCard(type: ToolCardType, presetAsset?: string) {
-  if (type !== "image" || presetAsset) return createToolCard(type, presetAsset);
-  try {
-    const picked = await bridge().assets.pickImage();
-    return picked ? createToolCard(type, picked.asset) : null;
-  } catch (error) {
-    console.error(tr("[SuperNote] Image selection failed", "[Mila] 选择图片失败"), error);
-    useWorkspace.getState().showToast(tr("Could not select the image", "选择图片失败"));
-    return null;
+async function buildToolCard(type: ToolCardType, presetAsset?: string, presetName?: string) {
+  if (type === "image" && !presetAsset) {
+    try {
+      const picked = await bridge().assets.pickImage();
+      return picked ? createToolCard(type, picked.asset, picked.name) : null;
+    } catch (error) {
+      console.error(tr("[SuperNote] Image selection failed", "[Mila] 选择图片失败"), error);
+      useWorkspace.getState().showToast(tr("Could not select the image", "选择图片失败"));
+      return null;
+    }
   }
+  if (type === "pdf" && !presetAsset) {
+    try {
+      const assetsApi = bridge().assets;
+      const picked = assetsApi.pickFile ? await assetsApi.pickFile() : await assetsApi.pickPdf();
+      return picked ? createToolCard(type, picked.asset, picked.name, picked.format) : null;
+    } catch (error) {
+      console.error(tr("[SuperNote] File selection failed", "[SuperNote] 选择文件失败"), error);
+      useWorkspace.getState().showToast(tr("Could not select the file", "选择文件失败"));
+      return null;
+    }
+  }
+  const fmt = type === "pdf" ? inferFileFormat(presetName || presetAsset) : undefined;
+  return createToolCard(type, presetAsset ?? "", presetName ?? "", fmt);
 }
 
 export function placeToolCard(card: Card, worldX: number, worldY: number) {
   const type = card.type;
-  const width = type === "folder" ? FOLDER_SIZE : type === "note" || type === "image" ? NOTE_WIDTH : COLUMN_WIDTH;
-  return createFreeCard(card, round(worldX - width / 2), round(worldY - (type === "folder" ? 50 : 46)), width);
+  const isTile = type === "folder" || type === "pdf";
+  const width = isTile ? FOLDER_SIZE : type === "note" || type === "image" ? NOTE_WIDTH : COLUMN_WIDTH;
+  return createFreeCard(card, round(worldX - width / 2), round(worldY - (isTile ? 50 : 46)), width);
 }
 
 function cameraOf(state: Pick<StoreState, "doc" | "pathIds">): Camera | null {
@@ -386,6 +474,9 @@ export const useWorkspace = create<StoreState>((set, get) => ({
   toast: null,
   viewport: { w: 1200, h: 800 },
   openDocId: null,
+  openPdfId: null,
+  pdfJumpTarget: null,
+  pendingDocInsert: null,
 
   init: async () => {
     try {
@@ -433,6 +524,9 @@ export const useWorkspace = create<StoreState>((set, get) => ({
         editBase: null,
         focusRequest: null,
         openDocId: null,
+        openPdfId: null,
+        pdfJumpTarget: null,
+        pendingDocInsert: null,
       });
     } catch (error) {
       console.error(tr("[SuperNote] Startup failed", "[Mila] 初始化失败"), error);
@@ -471,6 +565,9 @@ export const useWorkspace = create<StoreState>((set, get) => ({
         editBase: null,
         focusRequest: null,
         openDocId: null,
+        openPdfId: null,
+        pdfJumpTarget: null,
+        pendingDocInsert: null,
       });
       get().showToast(tr("Blank board created", "已新建空白画板"));
       return doc.id;
@@ -501,6 +598,9 @@ export const useWorkspace = create<StoreState>((set, get) => ({
         editBase: null,
         focusRequest: null,
         openDocId: null,
+        openPdfId: null,
+        pdfJumpTarget: null,
+        pendingDocInsert: null,
       });
     } catch (error) {
       console.error(tr("[SuperNote] Open failed", "[Mila] 打开画板失败"), error);
@@ -524,6 +624,9 @@ export const useWorkspace = create<StoreState>((set, get) => ({
       focusRequest: null,
       saveStatus: "saved",
       openDocId: null,
+      openPdfId: null,
+      pdfJumpTarget: null,
+      pendingDocInsert: null,
     });
   },
 
@@ -545,6 +648,9 @@ export const useWorkspace = create<StoreState>((set, get) => ({
           editBase: null,
           focusRequest: null,
           openDocId: null,
+          openPdfId: null,
+          pdfJumpTarget: null,
+          pendingDocInsert: null,
         });
       } else {
         set({ index: res.index });
@@ -606,6 +712,9 @@ export const useWorkspace = create<StoreState>((set, get) => ({
       focusRequest: null,
       history: { past: [], future: [] },
       openDocId: null,
+      openPdfId: null,
+      pdfJumpTarget: null,
+      pendingDocInsert: null,
     });
   },
 
@@ -622,6 +731,9 @@ export const useWorkspace = create<StoreState>((set, get) => ({
       editBase: null,
       focusRequest: null,
       openDocId: null,
+      openPdfId: null,
+      pdfJumpTarget: null,
+      pendingDocInsert: null,
     });
   },
 
@@ -635,7 +747,255 @@ export const useWorkspace = create<StoreState>((set, get) => ({
   },
 
   closeDoc: () => {
-    if (get().openDocId !== null) set({ openDocId: null });
+    if (get().openDocId !== null) set({ openDocId: null, pendingDocInsert: null });
+  },
+
+  openPdf: (cardId, options = {}) => {
+    const state = get();
+    if (!state.doc) return;
+    const board = currentBoard(state.doc.root, state.pathIds);
+    const card = findCardInBoard(board, cardId);
+    if (!card || card.type !== "pdf") return;
+    const nextJump =
+      options.page !== undefined || options.annotationId !== undefined
+        ? { pdfId: cardId, page: Math.max(1, Math.floor(options.page ?? 1)), annotationId: options.annotationId, nonce: ++pdfJumpNonce }
+        : null;
+    const nextDocId = options.docId !== undefined ? options.docId : state.openDocId;
+    const validDocId = nextDocId && findCardInBoard(board, nextDocId)?.type === "doc" ? nextDocId : null;
+    set({
+      openPdfId: cardId,
+      openDocId: validDocId,
+      pdfJumpTarget: nextJump,
+      selection: { kind: "card", id: cardId },
+      selectedCardIds: [],
+      selectedColumnIds: [],
+      selectedConnectorIds: [],
+    });
+  },
+
+  closePdf: () => {
+    if (get().openPdfId !== null) set({ openPdfId: null, pdfJumpTarget: null });
+  },
+
+  closeAllReaders: () => {
+    set({ openPdfId: null, openDocId: null, pdfJumpTarget: null, pendingDocInsert: null });
+  },
+
+  setSplitDoc: (docId) => {
+    const state = get();
+    if (!state.doc) return;
+    if (!docId) {
+      set({ openDocId: null, pendingDocInsert: null });
+      return;
+    }
+    const board = currentBoard(state.doc.root, state.pathIds);
+    const card = findCardInBoard(board, docId);
+    if (!card || card.type !== "doc") return;
+    set({ openDocId: docId });
+  },
+
+  createSplitDoc: (title) => {
+    const state = get();
+    if (!state.doc) return null;
+    const board = currentBoard(state.doc.root, state.pathIds);
+    const pdfCard = state.openPdfId ? findCardInBoard(board, state.openPdfId) : null;
+    const defaultTitle =
+      title?.trim() ||
+      (pdfCard && pdfCard.type === "pdf" && pdfCard.title.trim()
+        ? (isChinese() ? `${pdfCard.title.trim()} - 笔记` : `${pdfCard.title.trim()} Notes`)
+        : tr("Untitled document", "未命名笔记"));
+    const docCard = createDoc(defaultTitle, "", "white");
+    const pdfLoc = state.openPdfId ? findItemLocation(board, state.openPdfId) : null;
+    state.applyChange((current) => {
+      if (pdfLoc?.column) {
+        const col = current.columns.find((c) => c.id === pdfLoc.column!.id);
+        if (col) {
+          col.cards.splice(pdfLoc.cardIndex + 1, 0, docCard);
+          return;
+        }
+      }
+      if (pdfLoc && !pdfLoc.column && pdfLoc.freeIndex >= 0) {
+        const anchor = current.freeCards[pdfLoc.freeIndex];
+        current.freeCards.push(createFreeCard(docCard, round(anchor.x + anchor.width + 28), round(anchor.y), COLUMN_WIDTH));
+        return;
+      }
+      const cam = cameraOf(state) ?? { x: 56, y: 48, zoom: 1 };
+      const { w, h } = state.viewport;
+      const cx = (w / 2 - cam.x) / cam.zoom;
+      const cy = (h / 2 - cam.y) / cam.zoom;
+      current.freeCards.push(createFreeCard(docCard, round(cx - COLUMN_WIDTH / 2), round(cy - 90), COLUMN_WIDTH));
+    });
+    set({ openDocId: docCard.id });
+    state.showToast(tr("Created and opened a new document on this board", "已在当前画布新建并分栏打开笔记"));
+    return docCard.id;
+  },
+
+  jumpToPdfCitation: (pdfId, page, annotationId) => {
+    const state = get();
+    if (!state.doc) return false;
+    const board = currentBoard(state.doc.root, state.pathIds);
+    const local = findCardInBoard(board, pdfId);
+    const targetPage = Math.max(1, Math.floor(page || 1));
+    if (local && local.type === "pdf") {
+      set({
+        openPdfId: pdfId,
+        pdfJumpTarget: { pdfId, page: targetPage, annotationId, nonce: ++pdfJumpNonce },
+      });
+      return true;
+    }
+    const found = findPdfInTree(state.doc.root, pdfId);
+    if (found) {
+      set({
+        pathIds: found.pathIds,
+        openPdfId: pdfId,
+        openDocId: null,
+        pdfJumpTarget: { pdfId, page: targetPage, annotationId, nonce: ++pdfJumpNonce },
+        selection: { kind: "card", id: pdfId },
+        selectedCardIds: [],
+        selectedColumnIds: [],
+        selectedConnectorIds: [],
+      });
+      return true;
+    }
+    state.showToast(tr("The linked PDF could not be found in this board", "未在此画板中找到对应的 PDF 文件"));
+    return false;
+  },
+
+  clearPdfJumpTarget: () => {
+    if (get().pdfJumpTarget !== null) set({ pdfJumpTarget: null });
+  },
+
+  citeToDoc: (docId, markdown, inline = false) => {
+    const state = get();
+    if (!state.doc || !markdown) return;
+    const board = currentBoard(state.doc.root, state.pathIds);
+    const card = findCardInBoard(board, docId);
+    if (!card || card.type !== "doc") return;
+    set({
+      openDocId: docId,
+      pendingDocInsert: { docId, markdown, inline, nonce: ++docInsertNonce },
+    });
+  },
+
+  clearPendingDocInsert: () => {
+    if (get().pendingDocInsert !== null) set({ pendingDocInsert: null });
+  },
+
+  addPdfAnnotation: (pdfId, input) => {
+    const state = get();
+    if (!state.doc) return null;
+    const now = Date.now();
+    const annotation: PdfAnnotation = {
+      id: uid("ann"),
+      page: Math.max(1, Math.floor(input.page || 1)),
+      kind: input.kind === "area" ? "area" : "text",
+      color: input.color,
+      rects: (input.rects ?? []).map((r) => ({ x: round(clamp(r.x, 0, 1) * 1000) / 1000, y: round(clamp(r.y, 0, 1) * 1000) / 1000, w: round(clamp(r.w, 0, 1) * 1000) / 1000, h: round(clamp(r.h, 0, 1) * 1000) / 1000 })),
+      ...(typeof input.chapterIndex === "number" ? { chapterIndex: Math.max(0, Math.floor(input.chapterIndex)) } : {}),
+      ...(input.chapterTitle ? { chapterTitle: input.chapterTitle } : {}),
+      ...(typeof input.startOffset === "number" ? { startOffset: Math.max(0, Math.floor(input.startOffset)) } : {}),
+      ...(typeof input.endOffset === "number" ? { endOffset: Math.max(0, Math.floor(input.endOffset)) } : {}),
+      quote: input.quote,
+      note: input.note,
+      createdAt: now,
+      updatedAt: now,
+    };
+    const changed = state.applyChange((board) => {
+      const card = findCardInBoard(board, pdfId);
+      if (!card || card.type !== "pdf") return;
+      card.annotations = [...(card.annotations ?? []), annotation];
+    });
+    return changed ? annotation : null;
+  },
+
+  updatePdfAnnotation: (pdfId, annotationId, patch, textEdit = false) =>
+    get().applyChange(
+      (board) => {
+        const card = findCardInBoard(board, pdfId);
+        if (!card || card.type !== "pdf") return;
+        const ann = (card.annotations ?? []).find((item) => item.id === annotationId);
+        if (!ann) return;
+        if (patch.note !== undefined) ann.note = patch.note;
+        if (patch.color !== undefined) ann.color = patch.color as PdfHighlightColor;
+        if (patch.quote !== undefined) ann.quote = patch.quote;
+        ann.updatedAt = Date.now();
+      },
+      textEdit ? { textEdit: true, keepEditBase: true } : {},
+    ),
+
+  deletePdfAnnotation: (pdfId, annotationId) =>
+    get().applyChange((board) => {
+      const card = findCardInBoard(board, pdfId);
+      if (!card || card.type !== "pdf") return;
+      card.annotations = (card.annotations ?? []).filter((item) => item.id !== annotationId);
+    }),
+
+  updatePdfMeta: (pdfId, patch, silent = false) => {
+    if (!silent) {
+      get().applyChange((board) => {
+        const card = findCardInBoard(board, pdfId);
+        if (!card || card.type !== "pdf") return;
+        if (patch.title !== undefined) card.title = patch.title;
+        if (patch.pageCount !== undefined) card.pageCount = patch.pageCount;
+        if (patch.lastPage !== undefined) card.lastPage = patch.lastPage;
+        if (patch.lastChapter !== undefined) card.lastChapter = patch.lastChapter;
+        if (patch.asset !== undefined) card.asset = patch.asset;
+        if (patch.fileName !== undefined) card.fileName = patch.fileName;
+        if (patch.format !== undefined) card.format = patch.format;
+      });
+      return;
+    }
+    const state = get();
+    if (!state.doc) return;
+    const nextRoot = structuredClone(state.doc.root);
+    const board = currentBoard(nextRoot, state.pathIds);
+    const card = findCardInBoard(board, pdfId);
+    if (!card || card.type !== "pdf") return;
+    let dirty = false;
+    if (patch.pageCount !== undefined && card.pageCount !== patch.pageCount) {
+      card.pageCount = patch.pageCount;
+      dirty = true;
+    }
+    if (patch.lastPage !== undefined && card.lastPage !== patch.lastPage) {
+      card.lastPage = patch.lastPage;
+      dirty = true;
+    }
+    if (patch.lastChapter !== undefined && card.lastChapter !== patch.lastChapter) {
+      card.lastChapter = patch.lastChapter;
+      dirty = true;
+    }
+    if (!dirty) return;
+    const doc: BoardDoc = { ...state.doc, root: nextRoot, updatedAt: Date.now() };
+    changeVersion += 1;
+    set({ doc, saveStatus: "saving" });
+    scheduleSave();
+  },
+
+  choosePdfForCard: async (cardId, _columnId) => {
+    const state = get();
+    if (!state.doc) return;
+    try {
+      const assetsApi = bridge().assets;
+      const picked = assetsApi.pickFile ? await assetsApi.pickFile() : await assetsApi.pickPdf();
+      if (!picked) return;
+      const nextFormat = inferFileFormat(picked.name || picked.asset, picked.format);
+      state.updateCard(cardId, undefined, (card) => {
+        if (card.type !== "pdf") return;
+        card.asset = picked.asset;
+        card.fileName = picked.name;
+        card.format = nextFormat;
+        if (!card.title.trim() || card.title === tr("Untitled PDF", "未命名 PDF") || card.title === tr("Untitled file", "未命名文件")) {
+          card.title = pdfTitleFromName(picked.name, nextFormat);
+        }
+        delete card.pageCount;
+        delete card.lastPage;
+        delete card.lastChapter;
+      });
+      state.showToast(tr("File updated", "已更新文件"));
+    } catch (error) {
+      console.error(tr("[SuperNote] File selection failed", "[SuperNote] 选择文件失败"), error);
+      state.showToast(tr("Could not select the file", "选择文件失败"));
+    }
   },
 
   select: (selection) =>
@@ -890,8 +1250,9 @@ export const useWorkspace = create<StoreState>((set, get) => ({
     const built = await buildToolCard(type);
     if (!built) return;
     const { card, focusField } = built;
-    const width = type === "folder" ? FOLDER_SIZE : type === "note" || type === "image" ? NOTE_WIDTH : COLUMN_WIDTH;
-    const heightGuess = type === "calendar" ? 310 : type === "note" ? 52 : type === "folder" ? FOLDER_SIZE : type === "image" ? 260 : type === "doc" ? 190 : 160;
+    const isTile = type === "folder" || type === "pdf";
+    const width = isTile ? FOLDER_SIZE : type === "note" || type === "image" ? NOTE_WIDTH : COLUMN_WIDTH;
+    const heightGuess = type === "calendar" ? 310 : type === "note" ? 52 : isTile ? FOLDER_SIZE : type === "image" ? 260 : type === "doc" ? 190 : 160;
 
     const x = round(centerX - width / 2 + cascade);
     const y = round(centerY - heightGuess / 2 + cascade);
@@ -903,12 +1264,13 @@ export const useWorkspace = create<StoreState>((set, get) => ({
     if (focusField) state.requestFocus(card.id, focusField);
     if (type === "folder") state.showToast(tr("Board created. Click the name to rename it or double-click the icon to open it.", "已新建文件夹 · 点击名字可重命名，双击图标进入"));
     if (type === "doc") state.showToast(tr("Document created. Double-click to open the Markdown editor.", "已新建笔记 · 双击卡片打开笔记页面（Markdown / 图片 / 公式）"));
+    if (type === "pdf") state.showToast(tr("File added. Double-click to read and annotate.", "已添加文件 · 双击打开阅读与批注"));
   },
 
-  addFreeCardAt: async (type, worldX, worldY, presetAsset) => {
+  addFreeCardAt: async (type, worldX, worldY, presetAsset, presetName) => {
     const state = get();
     if (!state.doc) return;
-    const built = await buildToolCard(type, presetAsset);
+    const built = await buildToolCard(type, presetAsset, presetName);
     if (!built) return;
     const { card, focusField } = built;
     const free = placeToolCard(card, worldX, worldY);
@@ -919,15 +1281,16 @@ export const useWorkspace = create<StoreState>((set, get) => ({
     if (focusField) state.requestFocus(card.id, focusField);
     if (type === "folder") state.showToast(tr("Board created. Click the name to rename it or double-click the icon to open it.", "已新建文件夹 · 点击名字可重命名，双击图标进入"));
     if (type === "doc") state.showToast(tr("Document created. Double-click to open the Markdown editor.", "已新建笔记 · 双击卡片打开笔记页面（Markdown / 图片 / 公式）"));
+    if (type === "pdf") state.showToast(tr("File added. Double-click to read and annotate.", "已添加文件 · 双击打开阅读与批注"));
   },
 
-  addCardToColumn: async (columnId, type, index, presetAsset) => {
+  addCardToColumn: async (columnId, type, index, presetAsset, presetName) => {
     const state = get();
     if (!state.doc) return;
     const board = currentBoard(state.doc.root, state.pathIds);
     const column = board.columns.find((c) => c.id === columnId);
     if (!column) return;
-    const built = await buildToolCard(type, presetAsset);
+    const built = await buildToolCard(type, presetAsset, presetName);
     if (!built) return;
     const { card, focusField } = built;
     const at = typeof index === "number" ? Math.max(0, Math.min(column.cards.length, Math.round(index))) : column.cards.length;
@@ -939,6 +1302,7 @@ export const useWorkspace = create<StoreState>((set, get) => ({
     if (focusField) state.requestFocus(card.id, focusField);
     if (type === "folder") state.showToast(tr("Board created. Click the name to rename it or double-click the icon to open it.", "已新建文件夹 · 点击名字可重命名，双击图标进入"));
     if (type === "doc") state.showToast(tr("Document created. Double-click to open the Markdown editor.", "已新建笔记 · 双击卡片打开笔记页面（Markdown / 图片 / 公式）"));
+    if (type === "pdf") state.showToast(tr("File added. Double-click to read and annotate.", "已添加文件 · 双击打开阅读与批注"));
   },
 
   addColumnAt: (worldX, worldY, positioned) => {
@@ -1168,7 +1532,8 @@ export const useWorkspace = create<StoreState>((set, get) => ({
         const copy = structuredClone(card);
         if (!loc.column) {
           const width = board.freeCards[loc.freeIndex].width;
-          if (width !== (card.type === "folder" ? FOLDER_SIZE : NOTE_WIDTH)) copy.columnWidth = width;
+          const isTile = card.type === "folder" || card.type === "pdf";
+          if (width !== (isTile ? FOLDER_SIZE : NOTE_WIDTH)) copy.columnWidth = width;
         }
         state.applyChange((current) => {
           if (loc.column) {
@@ -1192,7 +1557,8 @@ export const useWorkspace = create<StoreState>((set, get) => ({
       state.moveFreeCard(cardId, fx, fy);
       return;
     }
-    const width = card.type === "folder" ? card.columnWidth ?? FOLDER_SIZE : card.type === "note" || card.type === "image"
+    const isTile = card.type === "folder" || card.type === "pdf";
+    const width = isTile ? card.columnWidth ?? FOLDER_SIZE : card.type === "note" || card.type === "image"
       ? card.columnWidth ?? NOTE_WIDTH : COLUMN_WIDTH;
     const copy = structuredClone(card);
     delete copy.columnWidth;
@@ -1459,7 +1825,7 @@ export const useWorkspace = create<StoreState>((set, get) => ({
       set({ selection: { kind: "card", id: copy.id, columnId: loc.column.id } });
     } else {
       const original = board.freeCards[loc.freeIndex];
-      const width = original.width || (copy.type === "folder" ? FOLDER_SIZE : NOTE_WIDTH);
+      const width = original.width || (copy.type === "folder" || copy.type === "pdf" ? FOLDER_SIZE : NOTE_WIDTH);
       const newFree = createFreeCard(copy, round(original.x + 26), round(original.y + 26), width);
       state.applyChange((current) => {
         const idx = current.freeCards.findIndex((f) => f.card.id === cardId);

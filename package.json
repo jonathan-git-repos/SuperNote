@@ -28,6 +28,7 @@
     "lucide-react": "^0.548.0",
     "markdown-it": "^15.2.1",
     "nanoid": "^5.1.0",
+    "pdfjs-dist": "^4.10.38",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "zustand": "^5.0.0"

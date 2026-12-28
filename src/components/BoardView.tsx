@@ -1,11 +1,13 @@
 import { tr, isChinese } from "../lib/i18n";
-import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
+import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 import {
   ArrowLeftRight,
+  BookOpen,
   Columns2,
   Copy,
   ExternalLink,
   FileText,
+  FileUp,
   FolderOpen,
   Image as ImageIcon,
   LayoutGrid,
@@ -25,13 +27,27 @@ import {
   type Connector,
   type FolderIconId,
 } from "../types";
-import { findCardInBoard, findItemLocation, normalizeUrl } from "../lib/model";
+import { clamp, findCardInBoard, findItemLocation, normalizeUrl } from "../lib/model";
+import { fileFormatOf, listSiblingDocs } from "../lib/pdf";
 import { selectCurrentBoard, useWorkspace } from "../store/useWorkspace";
 import { Canvas, type ToolSnap } from "./Canvas";
 import { DocPage } from "./DocPage";
+import { PdfPage } from "./PdfPage";
+import { EpubPage } from "./EpubPage";
 import { ConnectorStyleControls, ContextMenu, FolderIconDialog, RenameDialog, type MenuItemDef } from "./Overlays";
 import { Toolbar } from "./Toolbar";
 import { folderIconLabel } from "./FolderIcon";
+
+const SPLIT_RATIO_KEY = "supernote:splitRatio:v1";
+
+function loadSplitRatio(): number {
+  try {
+    const raw = Number(window.localStorage.getItem(SPLIT_RATIO_KEY));
+    return Number.isFinite(raw) ? clamp(raw, 26, 74) : 52;
+  } catch {
+    return 52;
+  }
+}
 
 type MenuState =
   | { kind: "card"; x: number; y: number; cardId: string; columnId?: string }
@@ -41,13 +57,17 @@ type MenuState =
 
 export function BoardView() {
   const toolSnap = useRef<ToolSnap | null>(null);
+  const splitShellRef = useRef<HTMLDivElement>(null);
   const board = useWorkspace(selectCurrentBoard);
   const openDocId = useWorkspace((s) => s.openDocId);
+  const openPdfId = useWorkspace((s) => s.openPdfId);
   const selectedCardIds = useWorkspace((s) => s.selectedCardIds);
   const selectedColumnIds = useWorkspace((s) => s.selectedColumnIds);
   const multiCount = selectedCardIds.length + selectedColumnIds.length;
   const [menu, setMenu] = useState<MenuState | null>(null);
-  const [renameFolder, setRenameFolder] = useState<{ cardId: string; columnId?: string; initial: string } | null>(null);
+  const [renameFolder, setRenameFolder] = useState<{ cardId: string; columnId?: string; initial: string; kind: "folder" | "pdf" } | null>(null);
+  const [splitRatio, setSplitRatio] = useState<number>(() => loadSplitRatio());
+  const [resizingSplit, setResizingSplit] = useState(false);
   const [iconFolder, setIconFolder] = useState<{
     cardId: string;
     columnId?: string;
@@ -126,12 +146,47 @@ export function BoardView() {
   const openDocCard = openDocLoc && openDocLoc.card.type === "doc" ? openDocLoc.card : null;
   const openDocColumnId = openDocLoc?.column?.id;
 
+  const openPdfLoc = board && openPdfId ? findItemLocation(board, openPdfId) : null;
+  const openPdfCard = openPdfLoc && openPdfLoc.card.type === "pdf" ? openPdfLoc.card : null;
+  const openPdfColumnId = openPdfLoc?.column?.id;
+
   useEffect(() => {
-    if (openDocId) setMenu(null);
-  }, [openDocId]);
+    if (openDocId || openPdfId) setMenu(null);
+  }, [openDocId, openPdfId]);
+
+  const startSplitDrag = (event: ReactPointerEvent<HTMLDivElement>): void => {
+    if (event.button !== 0) return;
+    const shell = splitShellRef.current;
+    if (!shell) return;
+    event.preventDefault();
+    const box = shell.getBoundingClientRect();
+    setResizingSplit(true);
+    let latest = splitRatio;
+
+    const onMove = (ev: PointerEvent): void => {
+      const pct = clamp(((ev.clientX - box.left) / Math.max(1, box.width)) * 100, 26, 74);
+      latest = Math.round(pct * 10) / 10;
+      setSplitRatio(latest);
+    };
+    const onUp = (): void => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+      setResizingSplit(false);
+      try {
+        window.localStorage.setItem(SPLIT_RATIO_KEY, String(latest));
+      } catch {
+        /* ignore */
+      }
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+  };
 
   const renderCardMenu = (card: Card, columnId?: string) => {
     const isFolder = card.type === "folder";
+    const isPdf = card.type === "pdf";
     const items: MenuItemDef[] = [];
     if (card.type === "doc") {
       items.push({
@@ -139,6 +194,43 @@ export function BoardView() {
         icon: <FileText size={15} />,
         onClick: () => st().openDoc(card.id),
       });
+    }
+    if (card.type === "pdf") {
+      items.push({
+        label: tr("Open file", "打开文件"),
+        icon: <BookOpen size={15} />,
+        onClick: () => st().openPdf(card.id),
+      });
+      items.push({
+        label: tr("Open with split document", "分栏打开与笔记"),
+        icon: <Columns2 size={15} />,
+        onClick: () => {
+          const siblingDocs = board ? listSiblingDocs(board) : [];
+          if (siblingDocs.length > 0) {
+            st().openPdf(card.id, { docId: siblingDocs[0].card.id });
+          } else {
+            st().openPdf(card.id);
+            st().createSplitDoc();
+          }
+        },
+      });
+      items.push({
+        label: tr("Rename file…", "重命名文件…"),
+        icon: <Pencil size={15} />,
+        onClick: () => setRenameFolder({ cardId: card.id, columnId, initial: card.title, kind: "pdf" }),
+      });
+      items.push({
+        label: tr("Replace file…", "替换文件…"),
+        icon: <FileUp size={15} />,
+        onClick: () => void st().choosePdfForCard(card.id, columnId),
+      });
+      if (card.asset && window.mila?.assets.openExternal) {
+        items.push({
+          label: tr("Open in system viewer", "用系统默认程序打开"),
+          icon: <ExternalLink size={15} />,
+          onClick: () => void window.mila?.assets.openExternal?.(card.asset),
+        });
+      }
     }
     if (card.type === "folder") {
       items.push({
@@ -149,7 +241,7 @@ export function BoardView() {
       items.push({
         label: tr("Rename board…", "重命名文件夹…"),
         icon: <Pencil size={15} />,
-        onClick: () => setRenameFolder({ cardId: card.id, columnId, initial: card.title }),
+        onClick: () => setRenameFolder({ cardId: card.id, columnId, initial: card.title, kind: "folder" }),
       });
       items.push({
         label: tr("Change icon…", "更换图标…"),
@@ -207,12 +299,12 @@ export function BoardView() {
       });
     }
     items.push({
-      label: isFolder ? tr("Duplicate board", "复制文件夹") : tr("Duplicate card", "复制卡片"),
+      label: isFolder ? tr("Duplicate board", "复制文件夹") : isPdf ? tr("Duplicate file", "复制文件") : tr("Duplicate card", "复制卡片"),
       icon: <Copy size={15} />,
       onClick: () => st().duplicateCard(card.id, columnId),
     });
     items.push({
-      label: isFolder ? tr("Delete board", "删除文件夹") : tr("Delete card", "删除卡片"),
+      label: isFolder ? tr("Delete board", "删除文件夹") : isPdf ? tr("Delete file", "删除文件") : tr("Delete card", "删除卡片"),
       icon: <Trash2 size={15} />,
       danger: true,
       onClick: () => {
@@ -225,7 +317,7 @@ export function BoardView() {
         x={menu?.x ?? 0}
         y={menu?.y ?? 0}
         colorGroup={{
-          title: isFolder ? tr("Board color", "文件夹颜色") : tr("Card color", "卡片颜色"),
+          title: isFolder ? tr("Board color", "文件夹颜色") : isPdf ? tr("File tile color", "文件图标颜色") : tr("Card color", "卡片颜色"),
           options: CARD_COLORS,
           current: card.color,
           onPick: (id) =>
@@ -391,18 +483,24 @@ export function BoardView() {
 
       {renameFolder && (
         <RenameDialog
-          title={tr("Rename board", "重命名文件夹画板")}
-          description={tr("Renaming this board keeps its contents intact.", "只会修改文件夹图标旁边的名字，里面的内容不受影响。之后也可以双击进入它。")}
+          title={renameFolder.kind === "pdf" ? tr("Rename file", "重命名文件") : tr("Rename board", "重命名文件夹画板")}
+          description={
+            renameFolder.kind === "pdf"
+              ? tr("Renaming this file updates its display title without affecting the underlying file or annotations.", "只会修改此文件在画布与引用中的显示名称，不会影响原文件和已有批注。")
+              : tr("Renaming this board keeps its contents intact.", "只会修改文件夹图标旁边的名字，里面的内容不受影响。之后也可以双击进入它。")
+          }
           initial={renameFolder.initial}
-          placeholder={tr("Board name", "文件夹名称")}
+          placeholder={renameFolder.kind === "pdf" ? tr("File name", "文件名称") : tr("Board name", "文件夹名称")}
           confirmLabel={tr("Save name", "保存名称")}
-          maxLength={32}
+          maxLength={renameFolder.kind === "pdf" ? 60 : 32}
           onClose={() => setRenameFolder(null)}
           onConfirm={(value) => {
             st().updateCard(renameFolder.cardId, renameFolder.columnId, (c) => {
               if (c.type === "folder") {
                 c.title = value;
                 c.board.title = value;
+              } else if (c.type === "pdf") {
+                c.title = value;
               }
             });
             st().showToast((isChinese() ? `已重命名为「${value}」` : `Renamed to “${value}”`));
@@ -410,9 +508,62 @@ export function BoardView() {
         />
       )}
 
-      {openDocCard && openDocCard.type === "doc" && (
+      {openPdfCard && openDocCard ? (
+        <div ref={splitShellRef} className={`reader-split-shell${resizingSplit ? " is-resizing" : ""}`}>
+          <div className="reader-split-pane is-left" style={{ flex: `0 0 ${splitRatio}%` }}>
+            {fileFormatOf(openPdfCard) === "epub" ? (
+              <EpubPage
+                key={openPdfCard.id}
+                card={openPdfCard}
+                columnId={openPdfColumnId}
+                splitMode
+                onClosePane={() => st().closePdf()}
+              />
+            ) : (
+              <PdfPage
+                key={openPdfCard.id}
+                card={openPdfCard}
+                columnId={openPdfColumnId}
+                splitMode
+                onClosePane={() => st().closePdf()}
+              />
+            )}
+          </div>
+          <div
+            className="reader-split-divider"
+            role="separator"
+            aria-orientation="vertical"
+            aria-label={tr("Resize split panes", "拖动调整分栏宽度")}
+            title={tr("Drag to resize. Double-click to reset.", "拖动调整左右分栏宽度 · 双击恢复等宽")}
+            onPointerDown={startSplitDrag}
+            onDoubleClick={() => {
+              setSplitRatio(50);
+              try {
+                window.localStorage.setItem(SPLIT_RATIO_KEY, "50");
+              } catch {
+                /* ignore */
+              }
+            }}
+          />
+          <div className="reader-split-pane is-right">
+            <DocPage
+              key={openDocCard.id}
+              card={openDocCard}
+              columnId={openDocColumnId}
+              splitMode
+              onClosePane={() => st().closeDoc()}
+            />
+          </div>
+        </div>
+      ) : openPdfCard ? (
+        fileFormatOf(openPdfCard) === "epub" ? (
+          <EpubPage key={openPdfCard.id} card={openPdfCard} columnId={openPdfColumnId} />
+        ) : (
+          <PdfPage key={openPdfCard.id} card={openPdfCard} columnId={openPdfColumnId} />
+        )
+      ) : openDocCard ? (
         <DocPage key={openDocCard.id} card={openDocCard} columnId={openDocColumnId} />
-      )}
+      ) : null}
     </div>
   );
 }

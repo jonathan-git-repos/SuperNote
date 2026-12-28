@@ -4,6 +4,7 @@ const path = require("node:path");
 const crypto = require("node:crypto");
 const { pathToFileURL } = require("node:url");
 const { createStorage } = require("./storage.cjs");
+const { parseEpubBuffer } = require("./epub.cjs");
 
 const { resolveWorkspace } = require("./workspace-path.cjs");
 
@@ -212,7 +213,12 @@ async function chooseWorkspace() {
 /* ------------------------------------------------------------------ */
 
 const IMAGE_TYPES = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp", ".avif"]);
+const FILE_TYPES = new Map([
+  [".pdf", "pdf"],
+  [".epub", "epub"],
+]);
 const MAX_IMAGE_BYTES = 80 * 1024 * 1024;
+const MAX_PDF_BYTES = 200 * 1024 * 1024;
 
 function mimeFor(file) {
   switch (path.extname(file).toLowerCase()) {
@@ -231,6 +237,10 @@ function mimeFor(file) {
       return "image/bmp";
     case ".avif":
       return "image/avif";
+    case ".pdf":
+      return "application/pdf";
+    case ".epub":
+      return "application/epub+zip";
     default:
       return "application/octet-stream";
   }
@@ -243,6 +253,98 @@ function readAsset(assetName, asFileUrl = false) {
   if (asFileUrl) return pathToFileURL(file).href;
   const buf = fs.readFileSync(file);
   return `data:${mimeFor(file)};base64,${buf.toString("base64")}`;
+}
+
+function readAssetBinary(assetName) {
+  const safe = path.basename(String(assetName || ""));
+  const file = path.join(assetsDir, safe);
+  if (!safe || !fs.existsSync(file)) return null;
+  return fs.readFileSync(file);
+}
+
+async function openAssetExternal(assetName) {
+  const safe = path.basename(String(assetName || ""));
+  const file = path.join(assetsDir, safe);
+  if (!safe || !fs.existsSync(file)) return false;
+  const err = await shell.openPath(file);
+  return !err;
+}
+
+/** Copy a local PDF or EPUB file into workspace `assets/`. Returns null for unsupported/oversized files. */
+function copyDocumentFileIntoAssets(src) {
+  if (typeof src !== "string" || !src) return null;
+  const ext = path.extname(src).toLowerCase();
+  const format = FILE_TYPES.get(ext);
+  if (!format) return null;
+  let stat;
+  try {
+    stat = fs.statSync(src);
+  } catch {
+    return null;
+  }
+  if (!stat.isFile() || stat.size <= 0 || stat.size > MAX_PDF_BYTES) return null;
+  fs.mkdirSync(assetsDir, { recursive: true });
+  const asset = `${format}_${crypto.randomBytes(6).toString("hex")}${ext}`;
+  fs.copyFileSync(src, path.join(assetsDir, asset));
+  return { asset, name: path.basename(src), size: stat.size, format };
+}
+
+async function pickDocumentFile() {
+  if (!mainWindow) return null;
+  const result = await dialog.showOpenDialog(mainWindow, {
+    title: tr("Choose a PDF or EPUB file", "选择 PDF 或 EPUB 文件"),
+    properties: ["openFile"],
+    filters: [
+      { name: tr("PDF & EPUB Files", "PDF 与 EPUB 电子书"), extensions: ["pdf", "epub"] },
+      { name: tr("PDF Documents", "PDF 文档"), extensions: ["pdf"] },
+      { name: tr("EPUB eBooks", "EPUB 电子书"), extensions: ["epub"] },
+    ],
+  });
+  if (result.canceled || result.filePaths.length === 0) return null;
+  const picked = copyDocumentFileIntoAssets(result.filePaths[0]);
+  if (!picked) throw new Error(tr("Unsupported file format or file too large (max 200 MB)", "不支持的文件格式或文件过大（最大 200MB）"));
+  return picked;
+}
+
+function importDocumentFile(filePath) {
+  return copyDocumentFileIntoAssets(filePath);
+}
+
+function importDocumentFileData(bytes, name) {
+  if (!bytes) return null;
+  const rawName = typeof name === "string" && name.trim() ? path.basename(name.trim()) : "document.pdf";
+  const ext = path.extname(rawName).toLowerCase();
+  const format = FILE_TYPES.get(ext) || "pdf";
+  const finalExt = format === "epub" ? ".epub" : ".pdf";
+  let buf;
+  try {
+    buf = Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes);
+  } catch {
+    return null;
+  }
+  if (!buf || buf.length <= 0 || buf.length > MAX_PDF_BYTES) return null;
+  fs.mkdirSync(assetsDir, { recursive: true });
+  const asset = `${format}_${crypto.randomBytes(6).toString("hex")}${finalExt}`;
+  fs.writeFileSync(path.join(assetsDir, asset), buf);
+  return { asset, name: rawName.slice(0, 140), size: buf.length, format };
+}
+
+function parseEpubAsset(assetName) {
+  const buf = readAssetBinary(assetName);
+  if (!buf) return null;
+  return parseEpubBuffer(buf);
+}
+
+async function pickPdf() {
+  return pickDocumentFile();
+}
+
+function importPdf(filePath) {
+  return importDocumentFile(filePath);
+}
+
+function importPdfData(bytes, name) {
+  return importDocumentFileData(bytes, name);
 }
 
 /** Copy a local image file into the workspace `assets/` folder. Returns null for unsupported/oversized files. */
@@ -428,6 +530,15 @@ ipcMain.handle("asset:pickImage", () => pickImage());
 ipcMain.handle("asset:importImage", (_e, filePath) => importImage(filePath));
 ipcMain.handle("asset:importImageData", (_e, payload) => importImageData(payload && payload.dataUrl, payload && payload.name));
 ipcMain.handle("asset:read", (_e, payload) => readAsset(payload && payload.asset, Boolean(payload && payload.fileUrl)));
+ipcMain.handle("asset:pickPdf", () => pickPdf());
+ipcMain.handle("asset:importPdf", (_e, filePath) => importPdf(filePath));
+ipcMain.handle("asset:importPdfData", (_e, payload) => importPdfData(payload && payload.bytes, payload && payload.name));
+ipcMain.handle("asset:pickFile", () => pickDocumentFile());
+ipcMain.handle("asset:importFile", (_e, filePath) => importDocumentFile(filePath));
+ipcMain.handle("asset:importFileData", (_e, payload) => importDocumentFileData(payload && payload.bytes, payload && payload.name));
+ipcMain.handle("asset:parseEpub", (_e, asset) => parseEpubAsset(asset));
+ipcMain.handle("asset:readBinary", (_e, asset) => readAssetBinary(asset));
+ipcMain.handle("asset:openExternal", (_e, asset) => openAssetExternal(asset));
 ipcMain.handle("shell:openExternal", async (_e, url) => {
   if (typeof url === "string" && /^(https?:|mailto:)/i.test(url)) await shell.openExternal(url);
   return true;

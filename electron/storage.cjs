@@ -467,7 +467,7 @@ function createStorage(workspaceDir, tr = (en) => en) {
       for (const card of column.cards) cards.push(card);
     }
     for (const free of out.freeCards) {
-      free.width = free.width || (free.card && free.card.type === "folder" ? 152 : 288);
+      free.width = free.width || (free.card && (free.card.type === "folder" || free.card.type === "pdf") ? 152 : 288);
       if (free.card) cards.push(free.card);
     }
     for (const card of cards) {

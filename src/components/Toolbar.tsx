@@ -1,6 +1,7 @@
 import { tr, isChinese } from "../lib/i18n";
 import { useMemo, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import {
+  BookOpen,
   CalendarDays,
   CheckSquare,
   CircleHelp,
@@ -76,6 +77,7 @@ const TOOLS: Array<{ id: ToolId; label: string; title: string; icon: typeof Stic
   },
   { id: "column", get label() { return tr("Column", "分组"); }, get title() { return tr("Drag to add a column", "按住拖到画布上：新建分组"); }, icon: Columns3 },
   { id: "image", get label() { return tr("Image", "图片"); }, get title() { return tr("Drag to choose and place an image", "按住拖到画布上：选择并放置一张图片"); }, icon: ImageIcon },
+  { id: "pdf", get label() { return tr("File", "文件"); }, get title() { return tr("Drag to import a PDF or EPUB file. Double-click to read, annotate and cite into documents.", "按住拖到画布上：导入 PDF 或 EPUB 电子书（也可直接拖入画布或分组；双击阅读、批注与分栏引用到笔记）"); }, icon: BookOpen },
 ];
 
 const HINT = (label: string): string => (isChinese() ? `按住左侧的「${label}」拖到画布上松手，就能放到想放的位置` : `Drag the ${label} tool onto the canvas to place it`);
@@ -336,6 +338,7 @@ export function Toolbar({ toolSnap }: { toolSnap: React.RefObject<ToolSnap | nul
             <li><b>{tr("Drag a tool onto the canvas", "从左侧按住工具拖到画布上松手")}</b>{tr(" to place it. Drop a card on a column to add it there.", "：便签 / 笔记 / 待办 / 日历 / 链接 / 文件夹 / 分组 / 图片，落在你松手的位置；拖到分组上会直接加进该分组（单击工具不会生成）")}</li>
             <li><b>{tr("Calendar", "日历")}</b>{tr(" · Click a date to write a plan. Dots mark days with entries. Each calendar has its own plans.", "：点日期直接写安排、勾选待办，带圆点的日期已有记录。每个日历的安排单独保存。")}</li>
             <li><b>{tr("Documents", "笔记（长文）")}</b>{tr(" · Double-click to open the Markdown editor. Add headings, lists, tables, code, images, ", "：双击笔记卡片打开编辑器，可切换 Markdown 源码。支持标题、列表、表格、代码块、图片，以及")} <b>$...$</b> {tr(" inline math and ", "行内公式和")} <b>$$...$$</b> {tr(" display math. Return to save.", "独立公式；返回画板自动保存")}</li>
+            <li><b>{tr("Files (PDF & EPUB) & split notes", "文件（PDF / EPUB）与分栏批注")}</b>{tr(" · Drop PDF or EPUB files onto the canvas or a column, or drag the File tool. Double-click to read, highlight text, open a sibling document side-by-side, and insert clickable citations.", "：直接把 PDF 或 EPUB 电子书拖进画布或分组，或从左侧拖出「文件」工具；双击打开阅读、划线/框选批注，并可一键分栏开启同级画布中的笔记，插入可点击回跳的引用。")}</li>
             <li><b>{tr("Drop images on the canvas", "把电脑里的图片直接拖进画布")}</b>{tr(" or into a column. You can also paste screenshots with Ctrl+V.", "：松开就变成图片卡片，可在下方写说明，按住图片即可拖动；拖到分组里会放进分组（支持 png / jpg / gif / webp / svg / bmp / avif，可一次拖多张）")}</li>
             <li><b>{tr("Double-click ", "双击")}</b>{tr("empty space to add a note", "画布空白处：新建便签")}</li>
             <li><b>{tr("Double-click ", "双击")}</b>{tr("a board icon to open it", "文件夹图标：进入下一层画布")}</li>

@@ -29,7 +29,7 @@ export const COLUMN_TONES: ColorOption<ColumnTone>[] = [
   { id: "lilac", get label() { return tr("Lilac", "丁香紫"); }, swatch: "#e7ddf6" },
 ];
 
-export type CardType = "note" | "todo" | "link" | "image" | "folder" | "doc" | "calendar";
+export type CardType = "note" | "todo" | "link" | "image" | "folder" | "doc" | "calendar" | "pdf";
 
 export interface BaseCard {
   id: string;
@@ -107,7 +107,53 @@ export interface CalendarCard extends BaseCard {
   plans: Record<string, string>;
 }
 
-export type Card = CalendarCard | NoteCard | TodoCard | LinkCard | ImageCard | FolderCard | DocCard;
+export type FileFormat = "pdf" | "epub";
+
+export type PdfHighlightColor = "yellow" | "green" | "blue" | "rose" | "purple";
+
+export interface PdfRect {
+  /** Normalized 0..1 coordinates relative to the page width and height. */
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface PdfAnnotation {
+  id: string;
+  /** 1-indexed PDF page number, or 1-indexed EPUB chapter number. */
+  page: number;
+  kind: "text" | "area";
+  color: PdfHighlightColor;
+  rects: PdfRect[];
+  /** EPUB highlight anchors: 0-indexed chapter & character offsets within chapter text. */
+  chapterIndex?: number;
+  chapterTitle?: string;
+  startOffset?: number;
+  endOffset?: number;
+  quote: string;
+  note: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface PdfCard extends BaseCard {
+  type: "pdf";
+  /** Document format: defaults to "pdf" for backward compatibility. */
+  format?: FileFormat;
+  title: string;
+  /** Asset filename inside workspace/assets (e.g. pdf_xxx.pdf or epub_xxx.epub). */
+  asset: string;
+  /** Original filename when imported. */
+  fileName?: string;
+  pageCount?: number;
+  lastPage?: number;
+  /** Last read 0-indexed chapter for EPUB files. */
+  lastChapter?: number;
+  annotations: PdfAnnotation[];
+}
+
+export type Card = CalendarCard | NoteCard | TodoCard | LinkCard | ImageCard | FolderCard | DocCard | PdfCard;
 
 export interface Column {
   id: string;
@@ -241,6 +287,36 @@ export interface AssetPickResult {
   name: string;
 }
 
+export interface PdfPickResult {
+  asset: string;
+  name: string;
+  size?: number;
+  format?: FileFormat;
+}
+
+export interface EpubChapter {
+  id: string;
+  index: number;
+  href: string;
+  title: string;
+  html: string;
+}
+
+export interface EpubTocEntry {
+  id: string;
+  title: string;
+  chapterIndex: number | null;
+  fragment?: string;
+  level: number;
+}
+
+export interface ParsedEpub {
+  title: string;
+  author: string;
+  chapters: EpubChapter[];
+  toc: EpubTocEntry[];
+}
+
 export interface MilaBridge {
   language?: import("./lib/i18n").Language;
   setLanguage?: (language: import("./lib/i18n").Language) => Promise<void>;
@@ -263,6 +339,15 @@ export interface MilaBridge {
     /** Copy an in-memory image (data URL, e.g. pasted screenshot or file-input File) into the workspace assets. */
     importImageData: (dataUrl: string, name: string) => Promise<AssetPickResult | null>;
     read: (asset: string, fileUrl?: boolean) => Promise<string | null>;
+    pickPdf: () => Promise<PdfPickResult | null>;
+    importPdf: (filePath: string) => Promise<PdfPickResult | null>;
+    importPdfData: (bytes: Uint8Array, name: string) => Promise<PdfPickResult | null>;
+    pickFile?: () => Promise<PdfPickResult | null>;
+    importFile?: (filePath: string) => Promise<PdfPickResult | null>;
+    importFileData?: (bytes: Uint8Array, name: string) => Promise<PdfPickResult | null>;
+    parseEpub?: (asset: string) => Promise<ParsedEpub | null>;
+    readBinary: (asset: string) => Promise<Uint8Array | null>;
+    openExternal?: (asset: string) => Promise<boolean>;
   };
   files: {
     /** Real filesystem path of a File coming from an OS drag & drop (empty string when unavailable). */

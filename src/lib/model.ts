@@ -11,14 +11,18 @@ import type {
   ColumnTone,
   Connector,
   DocCard,
+  FileFormat,
   FolderCard,
   FreeCard,
   ImageCard,
   LinkCard,
   NoteCard,
+  PdfAnnotation,
+  PdfCard,
   TodoCard,
   TodoItem,
 } from "../types";
+import { inferFileFormat, isPdfHighlightColor, pdfTitleFromName } from "./pdf";
 
 export const uid = (prefix: string): string => `${prefix}_${nanoid(10)}`;
 
@@ -78,6 +82,29 @@ export function createDoc(title = "", markdown = "", color: CardColor = "white")
   return { id: uid("doc"), type: "doc", color, title, markdown };
 }
 
+export function createPdf(
+  asset = "",
+  title = "",
+  fileName = "",
+  color: CardColor = "white",
+  format?: FileFormat,
+): PdfCard {
+  const resolvedFormat = inferFileFormat(fileName || asset, format);
+  const cleanTitle =
+    title.trim() ||
+    (fileName ? pdfTitleFromName(fileName, resolvedFormat) : tr("Untitled file", "未命名文件"));
+  return {
+    id: uid("pdf"),
+    type: "pdf",
+    format: resolvedFormat,
+    color,
+    title: cleanTitle,
+    asset,
+    ...(fileName ? { fileName } : {}),
+    annotations: [],
+  };
+}
+
 export function createBoardNode(title = tr("Untitled board", "未命名画板"), color: CardColor = "sky"): BoardNode {
   return { id: uid("root"), title, color, columns: [], freeCards: [] };
 }
@@ -110,7 +137,8 @@ export function createColumn(
 }
 
 export function createFreeCard(card: Card, x: number, y: number, width?: number): FreeCard {
-  return { x, y, width: width ?? (card.type === "folder" ? FOLDER_SIZE : NOTE_WIDTH), card };
+  const defaultWidth = card.type === "folder" || card.type === "pdf" ? FOLDER_SIZE : NOTE_WIDTH;
+  return { x, y, width: width ?? defaultWidth, card };
 }
 
 export const clamp = (value: number, min: number, max: number): number => Math.max(min, Math.min(max, value));
@@ -256,6 +284,19 @@ function cloneCardInternal(card: Card, idMap: Map<string, string>): Card {
       idMap.set(card.id, id);
       return { ...card, id };
     }
+    case "pdf": {
+      const id = uid("pdf");
+      idMap.set(card.id, id);
+      return {
+        ...card,
+        id,
+        annotations: (card.annotations ?? []).map((ann) => ({
+          ...ann,
+          id: uid("ann"),
+          rects: (ann.rects ?? []).map((rect) => ({ ...rect })),
+        })),
+      };
+    }
   }
 }
 
@@ -345,7 +386,7 @@ export function normalizeBoardDoc(doc: BoardDoc): BoardDoc {
     for (const card of col.cards) normalizeCardInPlace(card);
   }
   for (const free of doc.root.freeCards) {
-    free.width = free.width || (free.card.type === "folder" ? FOLDER_SIZE : NOTE_WIDTH);
+    free.width = free.width || (free.card.type === "folder" || free.card.type === "pdf" ? FOLDER_SIZE : NOTE_WIDTH);
     normalizeCardInPlace(free.card);
   }
   return doc;
@@ -377,9 +418,51 @@ function normalizeCardInPlace(card: Card): void {
   } else if (card.type === "doc") {
     if (typeof card.title !== "string") card.title = "";
     if (typeof card.markdown !== "string") card.markdown = "";
+  } else if (card.type === "pdf") {
+    if (typeof card.title !== "string") card.title = tr("Untitled file", "未命名文件");
+    if (typeof card.asset !== "string") card.asset = "";
+    if (card.fileName !== undefined && typeof card.fileName !== "string") delete card.fileName;
+    card.format = inferFileFormat(card.fileName || card.asset, card.format);
+    if (card.pageCount !== undefined && (!Number.isFinite(card.pageCount) || card.pageCount < 1)) delete card.pageCount;
+    if (card.lastPage !== undefined && (!Number.isFinite(card.lastPage) || card.lastPage < 1)) delete card.lastPage;
+    if (card.lastChapter !== undefined && (!Number.isFinite(card.lastChapter) || card.lastChapter < 0)) delete card.lastChapter;
+    card.annotations = Array.isArray(card.annotations)
+      ? card.annotations
+          .filter((a): a is PdfAnnotation => Boolean(a && typeof a === "object" && typeof a.id === "string"))
+          .map((a) => ({
+            id: a.id,
+            page: Number.isFinite(a.page) && a.page >= 1 ? Math.floor(a.page) : 1,
+            kind: a.kind === "area" ? "area" : "text",
+            color: isPdfHighlightColor(a.color) ? a.color : "yellow",
+            rects: Array.isArray(a.rects)
+              ? a.rects
+                  .filter((r) => r && Number.isFinite(r.x) && Number.isFinite(r.y) && Number.isFinite(r.w) && Number.isFinite(r.h))
+                  .map((r) => ({
+                    x: clamp(r.x, 0, 1),
+                    y: clamp(r.y, 0, 1),
+                    w: clamp(r.w, 0, 1),
+                    h: clamp(r.h, 0, 1),
+                  }))
+              : [],
+            ...(typeof a.chapterIndex === "number" && Number.isFinite(a.chapterIndex) && a.chapterIndex >= 0
+              ? { chapterIndex: Math.floor(a.chapterIndex) }
+              : {}),
+            ...(typeof a.chapterTitle === "string" && a.chapterTitle ? { chapterTitle: a.chapterTitle } : {}),
+            ...(typeof a.startOffset === "number" && Number.isFinite(a.startOffset) && a.startOffset >= 0
+              ? { startOffset: Math.floor(a.startOffset) }
+              : {}),
+            ...(typeof a.endOffset === "number" && Number.isFinite(a.endOffset) && a.endOffset >= 0
+              ? { endOffset: Math.floor(a.endOffset) }
+              : {}),
+            quote: typeof a.quote === "string" ? a.quote : "",
+            note: typeof a.note === "string" ? a.note : "",
+            createdAt: typeof a.createdAt === "number" && Number.isFinite(a.createdAt) ? a.createdAt : Date.now(),
+            updatedAt: typeof a.updatedAt === "number" && Number.isFinite(a.updatedAt) ? a.updatedAt : Date.now(),
+          }))
+      : [];
   }
 }
 
 export function cardHasBody(card: Card): boolean {
-  return card.type !== "folder";
+  return card.type !== "folder" && card.type !== "pdf";
 }

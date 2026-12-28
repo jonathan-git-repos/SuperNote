@@ -20,6 +20,15 @@ contextBridge.exposeInMainWorld("mila", {
     importImage: (filePath) => ipcRenderer.invoke("asset:importImage", filePath),
     importImageData: (dataUrl, name) => ipcRenderer.invoke("asset:importImageData", { dataUrl, name }),
     read: (asset, fileUrl = false) => ipcRenderer.invoke("asset:read", { asset, fileUrl }),
+    pickPdf: () => ipcRenderer.invoke("asset:pickPdf"),
+    importPdf: (filePath) => ipcRenderer.invoke("asset:importPdf", filePath),
+    importPdfData: (bytes, name) => ipcRenderer.invoke("asset:importPdfData", { bytes, name }),
+    pickFile: () => ipcRenderer.invoke("asset:pickFile"),
+    importFile: (filePath) => ipcRenderer.invoke("asset:importFile", filePath),
+    importFileData: (bytes, name) => ipcRenderer.invoke("asset:importFileData", { bytes, name }),
+    parseEpub: (asset) => ipcRenderer.invoke("asset:parseEpub", asset),
+    readBinary: (asset) => ipcRenderer.invoke("asset:readBinary", asset),
+    openExternal: (asset) => ipcRenderer.invoke("asset:openExternal", asset),
   },
   files: {
     // Resolve the real path of a File from an OS drop (webUtils is the supported Electron 32+ way).

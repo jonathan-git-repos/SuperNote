@@ -11,6 +11,8 @@ import type {
   MilaBridge,
   DocCard,
   NoteCard,
+  PdfCard,
+  PdfPickResult,
   TodoCard,
   WorkspaceIndex,
 } from "../src/types";
@@ -24,6 +26,7 @@ import {
   createFolder,
   createFreeCard,
   createNote,
+  createPdf,
   currentBoard,
   findCardInBoard,
   FOLDER_SIZE,
@@ -35,6 +38,18 @@ import {
   resolveChain,
   urlDomain,
 } from "../src/lib/model";
+import {
+  buildPdfCitationUrl,
+  fileFormatLabel,
+  fileFormatOf,
+  findPdfInTree,
+  formatAllPdfAnnotationsMarkdown,
+  formatPdfCitationMarkdown,
+  listSiblingDocs,
+  listSiblingPdfs,
+  parsePdfCitationUrl,
+  pdfTitleFromName,
+} from "../src/lib/pdf";
 import { dayKey, monthGrid, shiftDay } from "../src/lib/calendar";
 import { buildBlankBoard } from "../src/lib/templates";
 import { snapColumnPosition } from "../src/lib/columnSnap";
@@ -44,11 +59,15 @@ import { createRequire } from "node:module";
 import fsNode from "node:fs";
 import osNode from "node:os";
 import pathNode from "node:path";
+import zlibNode from "node:zlib";
 
-// The Electron main-process storage module is plain Node (no Electron imports) so it can be tested here.
+// The Electron main-process storage & EPUB modules are plain Node (no Electron imports) so they can be tested here.
 const nodeRequire = createRequire(pathNode.join(process.cwd(), "noop.cjs"));
 const { createStorage } = nodeRequire(pathNode.join(process.cwd(), "electron", "storage.cjs")) as {
   createStorage: (dir: string) => any;
+};
+const { parseEpubBuffer } = nodeRequire(pathNode.join(process.cwd(), "electron", "epub.cjs")) as {
+  parseEpubBuffer: (buf: Buffer) => import("../src/types").ParsedEpub;
 };
 
 function tempWorkspace(tag: string): string {
@@ -99,6 +118,7 @@ const savedDocs = new Map<string, BoardDoc>();
 let saveCount = 0;
 let pickResult: AssetPickResult | null = null;
 let importResult: AssetPickResult | null = null;
+let pickPdfResult: PdfPickResult | null = null;
 const importedPaths: string[] = [];
 
 const workspaceIndex: WorkspaceIndex = {
@@ -147,6 +167,15 @@ const mockMila: MilaBridge = {
       return importResult ? { ...importResult } : null;
     },
     read: async () => null,
+    pickPdf: async () => pickPdfResult,
+    importPdf: async (filePath) => {
+      if (!filePath) return null;
+      importedPaths.push(filePath);
+      return pickPdfResult ? { ...pickPdfResult } : null;
+    },
+    importPdfData: async (_bytes, name) => (pickPdfResult ? { ...pickPdfResult, name } : null),
+    readBinary: async () => null,
+    openExternal: async () => true,
   },
   files: {
     getPath: () => "",
@@ -215,6 +244,9 @@ async function resetWithBoard(title = "测试画板", viewport = { w: 1200, h: 8
     toast: null,
     viewport,
     openDocId: null,
+    openPdfId: null,
+    pdfJumpTarget: null,
+    pendingDocInsert: null,
   });
 }
 
@@ -2664,6 +2696,357 @@ test("same-side nested arch connectors strictly wrap shorter inner arches withou
     const hOut = 3 * kOuter * tOut * (1 - tOut);
     assert(hOut > hIn, `expected outer arch (${hOut.toFixed(1)}) strictly above inner arch (${hIn.toFixed(1)}) at x=${x}`);
   }
+});
+
+test("PDF cards: creation, normalization, cloning, column move, and tile geometry", async () => {
+  const pdf = createPdf("pdf_abc123.pdf", "", "Attention Is All You Need.pdf");
+  eq(pdf.type, "pdf", "pdf type");
+  eq(pdf.title, "Attention Is All You Need", "strip .pdf extension");
+  eq(pdf.annotations.length, 0, "empty annotations");
+  eq(pdfTitleFromName("  Paper.PDF  "), "Paper", "case-insensitive .pdf strip");
+
+  const free = createFreeCard(pdf, 120, 80);
+  eq(free.width, FOLDER_SIZE, "free PDF uses board tile width");
+
+  await resetWithBoard("Research");
+  const col = createColumn("Papers", []);
+  state().applyChange((cur) => {
+    cur.columns.push(col);
+    cur.freeCards.push(free);
+  });
+
+  // Move PDF into column and back out onto the free canvas
+  state().moveCardTo(pdf.id, { kind: "column", columnId: col.id, index: 0 });
+  let board = currentBoard(state().doc!.root, state().pathIds);
+  eq(board.freeCards.length, 0, "moved off free canvas");
+  eq(board.columns[0].cards.length, 1, "placed inside column");
+  eq(board.columns[0].cards[0].id, pdf.id, "pdf inside column");
+
+  state().moveCardTo(pdf.id, { kind: "free", x: 300, y: 200 });
+  board = currentBoard(state().doc!.root, state().pathIds);
+  eq(board.columns[0].cards.length, 0, "removed from column");
+  eq(board.freeCards.length, 1, "restored to free canvas");
+  eq(board.freeCards[0].width, FOLDER_SIZE, "restored board tile width");
+
+  // Annotations survive cloning with brand-new IDs and normalization repairs out-of-range rects
+  const ann = state().addPdfAnnotation(pdf.id, {
+    page: 3,
+    kind: "text",
+    color: "yellow",
+    rects: [{ x: 0.1, y: 0.2, w: 0.5, h: 0.04 }],
+    quote: "Self-attention relates different positions",
+    note: "Key mechanism",
+  });
+  assert(ann !== null, "annotation created");
+  board = currentBoard(state().doc!.root, state().pathIds);
+  const storedPdf = findCardInBoard(board, pdf.id) as PdfCard;
+  const cloned = cloneCardWithNewIds(storedPdf) as PdfCard;
+  assert(cloned.id !== storedPdf.id, "cloned pdf gets new id");
+  eq(cloned.annotations.length, 1, "cloned annotations preserved");
+  assert(cloned.annotations[0].id !== ann.id, "cloned annotation gets new id");
+  eq(cloned.annotations[0].quote, ann.quote, "cloned quote preserved");
+
+  const dirtyDoc = normalizeBoardDoc({
+    version: 1,
+    id: "b_norm_pdf",
+    title: "Norm",
+    color: "sky",
+    root: {
+      id: "r1",
+      title: "Norm",
+      columns: [],
+      freeCards: [
+        {
+          x: 0,
+          y: 0,
+          width: 0,
+          card: {
+            id: "pdf_1",
+            type: "pdf",
+            color: "white",
+            title: "Broken",
+            asset: "pdf_1.pdf",
+            annotations: [
+              { id: "a1", page: -5, kind: "text", color: "invalid" as any, rects: [{ x: -1, y: 2, w: 0.5, h: 0.2 }], quote: "q", note: "n", createdAt: 1, updatedAt: 1 },
+            ],
+          } as PdfCard,
+        },
+      ],
+    },
+    createdAt: 1,
+    updatedAt: 1,
+  });
+  const normFree = dirtyDoc.root.freeCards[0];
+  eq(normFree.width, FOLDER_SIZE, "normalized width falls back to FOLDER_SIZE");
+  const normPdf = normFree.card as PdfCard;
+  eq(normPdf.annotations[0].page, 1, "negative page clamped to 1");
+  eq(normPdf.annotations[0].color, "yellow", "invalid color falls back to yellow");
+  eq(normPdf.annotations[0].rects[0].x, 0, "rect x clamped to 0");
+  eq(normPdf.annotations[0].rects[0].y, 1, "rect y clamped to 1");
+});
+
+test("PDF++ citations: URL round-trip, Markdown formatting, and sibling doc split view", async () => {
+  await resetWithBoard("Study");
+  const pdf = createPdf("pdf_study.pdf", "Deep Learning", "dl.pdf");
+  const docFree = createDoc("Reading Notes", "# Notes");
+  const col = createColumn("Chapter Docs", [createDoc("Chapter 1", "")]);
+  const docCol = col.cards[0] as DocCard;
+  state().applyChange((cur) => {
+    cur.freeCards.push(createFreeCard(pdf, 50, 50), createFreeCard(docFree, 260, 50));
+    cur.columns.push(col);
+  });
+
+  const board = currentBoard(state().doc!.root, state().pathIds);
+  const siblings = listSiblingDocs(board);
+  eq(siblings.length, 2, "finds both free and column sibling docs");
+  eq(siblings[0].card.id, docFree.id, "free sibling doc listed");
+  eq(siblings[1].card.id, docCol.id, "column sibling doc listed");
+  eq(siblings[1].columnTitle, "Chapter Docs", "column title preserved");
+  eq(listSiblingPdfs(board).length, 1, "finds sibling pdf");
+
+  // Annotation CRUD + citation formatting
+  const ann = state().addPdfAnnotation(pdf.id, {
+    page: 7,
+    kind: "text",
+    color: "green",
+    rects: [{ x: 0.12, y: 0.34, w: 0.6, h: 0.03 }],
+    quote: "Backpropagation computes gradients efficiently.",
+    note: "Review chain rule",
+  });
+  assert(ann !== null, "annotation added");
+
+  const url = buildPdfCitationUrl({ pdfId: pdf.id, page: 7, annotationId: ann.id, color: "green" });
+  assert(url.startsWith("#pdf="), "citation uses safe hash URL");
+  const parsed = parsePdfCitationUrl(url);
+  assert(parsed !== null, "citation parses back");
+  eq(parsed.pdfId, pdf.id, "parsed pdfId");
+  eq(parsed.page, 7, "parsed page");
+  eq(parsed.annotationId, ann.id, "parsed annotationId");
+  eq(parsed.color, "green", "parsed color");
+
+  const quoteMd = formatPdfCitationMarkdown(pdf, ann, "quote");
+  assert(quoteMd.includes("> Backpropagation computes gradients efficiently."), "quote included");
+  assert(quoteMd.includes(`[Deep Learning, p. 7](${url})`), "deep link included");
+  assert(quoteMd.includes("Review chain rule"), "note included");
+
+  const linkMd = formatPdfCitationMarkdown(pdf, ann, "link");
+  eq(linkMd, `[Deep Learning, p. 7](${url})`, "link-only format");
+
+  const updatedPdf = findCardInBoard(currentBoard(state().doc!.root, state().pathIds), pdf.id) as PdfCard;
+  assert(formatAllPdfAnnotationsMarkdown(updatedPdf).includes(url), "export all includes citation");
+
+  // Split view transitions: open PDF -> select sibling doc -> cite -> jump from standalone doc -> create new split doc
+  state().openPdf(pdf.id);
+  eq(state().openPdfId, pdf.id, "PDF opened");
+  eq(state().openDocId, null, "standalone PDF initially");
+
+  state().setSplitDoc(docCol.id);
+  eq(state().openPdfId, pdf.id, "PDF remains open");
+  eq(state().openDocId, docCol.id, "sibling doc opened in split pane");
+
+  state().citeToDoc(docCol.id, quoteMd, false);
+  assert(state().pendingDocInsert !== null, "pending citation insert queued");
+  eq(state().pendingDocInsert!.docId, docCol.id, "targeted split doc");
+  state().clearPendingDocInsert();
+
+  // Close PDF -> standalone doc -> clicking a citation re-opens PDF in split view and sets jump target!
+  state().closePdf();
+  eq(state().openPdfId, null, "PDF closed");
+  eq(state().openDocId, docCol.id, "doc stays open");
+
+  const jumped = state().jumpToPdfCitation(pdf.id, 7, ann.id);
+  assert(jumped, "jumpToPdfCitation succeeds");
+  eq(state().openPdfId, pdf.id, "PDF re-opened in split view");
+  eq(state().openDocId, docCol.id, "doc remains open in split view");
+  eq(state().pdfJumpTarget?.page, 7, "jump target page set");
+  eq(state().pdfJumpTarget?.annotationId, ann.id, "jump target annotationId set");
+
+  // Create a brand new sibling doc directly from split view
+  const newDocId = state().createSplitDoc("Summary Sheet");
+  assert(newDocId !== null, "new split doc created");
+  eq(state().openDocId, newDocId, "new doc automatically active in split pane");
+  eq(listSiblingDocs(currentBoard(state().doc!.root, state().pathIds)).length, 3, "new doc added to same board");
+
+  // Update & delete annotation + undo
+  state().updatePdfAnnotation(pdf.id, ann.id, { note: "Updated note", color: "blue" });
+  let curPdf = findCardInBoard(currentBoard(state().doc!.root, state().pathIds), pdf.id) as PdfCard;
+  eq(curPdf.annotations[0].note, "Updated note", "annotation note updated");
+  eq(curPdf.annotations[0].color, "blue", "annotation color updated");
+
+  state().deletePdfAnnotation(pdf.id, ann.id);
+  curPdf = findCardInBoard(currentBoard(state().doc!.root, state().pathIds), pdf.id) as PdfCard;
+  eq(curPdf.annotations.length, 0, "annotation deleted");
+
+  state().undo();
+  curPdf = findCardInBoard(currentBoard(state().doc!.root, state().pathIds), pdf.id) as PdfCard;
+  eq(curPdf.annotations.length, 1, "undo restored deleted annotation");
+
+  // Deep tree lookup finds PDF inside nested folders
+  const folder = createFolder("Subfolder");
+  const nestedPdf = createPdf("pdf_nested.pdf", "Nested Paper");
+  folder.board.freeCards.push(createFreeCard(nestedPdf, 0, 0));
+  const treeRoot = createBoardNode("Top");
+  treeRoot.freeCards.push(createFreeCard(folder, 0, 0));
+  const hit = findPdfInTree(treeRoot, nestedPdf.id);
+  assert(hit !== null, "findPdfInTree locates nested PDF");
+  eq(hit.pathIds, [treeRoot.id, folder.board.id], "returns full board path");
+
+  // Storage round-trip preserves PDF card + annotations on disk
+  const wsDir = tempWorkspace("pdf-storage");
+  try {
+    const storage = createStorage(wsDir);
+    const created = storage.createBoard({ title: "PDF Vault", root: currentBoard(state().doc!.root, state().pathIds) });
+    const loaded = storage.loadBoard(created.doc.id);
+    const loadedPdf = findCardInBoard(loaded.root, pdf.id) as PdfCard | null;
+    assert(loadedPdf !== null && loadedPdf.type === "pdf", "PDF card persisted in board.json");
+    eq(loadedPdf.asset, "pdf_study.pdf", "PDF asset filename persisted");
+    eq(loadedPdf.annotations.length, 1, "PDF annotations persisted");
+    eq(loadedPdf.annotations[0].note, "Updated note", "annotation note persisted");
+  } finally {
+    fsNode.rmSync(wsDir, { recursive: true, force: true });
+  }
+
+  // Toolbar PDF pick + cancel handling
+  pickPdfResult = null;
+  const beforeCount = currentBoard(state().doc!.root, state().pathIds).freeCards.length;
+  await state().addFreeCardAt("pdf", 100, 100);
+  eq(currentBoard(state().doc!.root, state().pathIds).freeCards.length, beforeCount, "cancelling PDF pick adds nothing");
+
+  pickPdfResult = { asset: "pdf_picked.pdf", name: "Picked Guide.pdf", size: 1024 };
+  await state().addFreeCardAt("pdf", 100, 100);
+  const afterFree = currentBoard(state().doc!.root, state().pathIds).freeCards;
+  eq(afterFree.length, beforeCount + 1, "picking PDF adds a card");
+  const pickedCard = afterFree[afterFree.length - 1].card as PdfCard;
+  eq(pickedCard.type, "pdf", "picked card is pdf");
+  eq(pickedCard.title, "Picked Guide", "picked card title derived from filename");
+  pickPdfResult = null;
+});
+
+/** Build a valid ZIP archive in memory (deflate method 8) for testing electron/epub.cjs. */
+function buildTestZip(files: Array<{ name: string; content: string | Buffer }>): Buffer {
+  const localChunks: Buffer[] = [];
+  const centralChunks: Buffer[] = [];
+  let offset = 0;
+  for (const f of files) {
+    const nameBuf = Buffer.from(f.name, "utf8");
+    const raw = Buffer.isBuffer(f.content) ? f.content : Buffer.from(f.content, "utf8");
+    const comp = zlibNode.deflateRawSync(raw);
+    const lfh = Buffer.alloc(30);
+    lfh.writeUInt32LE(0x04034b50, 0);
+    lfh.writeUInt16LE(20, 4);
+    lfh.writeUInt16LE(0x0800, 6);
+    lfh.writeUInt16LE(8, 8);
+    lfh.writeUInt32LE(comp.length, 18);
+    lfh.writeUInt32LE(raw.length, 22);
+    lfh.writeUInt16LE(nameBuf.length, 26);
+    localChunks.push(lfh, nameBuf, comp);
+
+    const cdh = Buffer.alloc(46);
+    cdh.writeUInt32LE(0x02014b50, 0);
+    cdh.writeUInt16LE(20, 4);
+    cdh.writeUInt16LE(20, 6);
+    cdh.writeUInt16LE(0x0800, 8);
+    cdh.writeUInt16LE(8, 10);
+    cdh.writeUInt32LE(comp.length, 20);
+    cdh.writeUInt32LE(raw.length, 24);
+    cdh.writeUInt16LE(nameBuf.length, 28);
+    cdh.writeUInt32LE(offset, 42);
+    centralChunks.push(cdh, nameBuf);
+
+    offset += 30 + nameBuf.length + comp.length;
+  }
+  const cdSize = centralChunks.reduce((sum, b) => sum + b.length, 0);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(files.length, 8);
+  eocd.writeUInt16LE(files.length, 10);
+  eocd.writeUInt32LE(cdSize, 12);
+  eocd.writeUInt32LE(offset, 16);
+  return Buffer.concat([...localChunks, ...centralChunks, eocd]);
+}
+
+test("EPUB parser & unified File objects: ZIP extraction, sanitization, TOC, annotations and #file citations", async () => {
+  const tinyPng = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex");
+  const epubBuf = buildTestZip([
+    {
+      name: "META-INF/container.xml",
+      content: `<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>`,
+    },
+    {
+      name: "OEBPS/content.opf",
+      content: `<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Design of Everyday Things</dc:title><dc:creator>Don Norman</dc:creator></metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="c1" href="ch1.xhtml" media-type="application/xhtml+xml"/><item id="c2" href="ch2.xhtml" media-type="application/xhtml+xml"/><item id="img1" href="images/fig1.png" media-type="image/png"/></manifest><spine><itemref idref="c1"/><itemref idref="c2"/></spine></package>`,
+    },
+    {
+      name: "OEBPS/nav.xhtml",
+      content: `<html xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol><li><a href="ch1.xhtml">Affordances</a></li><li><a href="ch2.xhtml#sec2">Signifiers</a></li></ol></nav></body></html>`,
+    },
+    {
+      name: "OEBPS/ch1.xhtml",
+      content: `<html><body><h1>Chapter 1</h1><script>alert(1)</script><p>Good design is visible. See <a href="ch2.xhtml#sec2">next</a>.</p><img src="images/fig1.png" alt="fig"/></body></html>`,
+    },
+    {
+      name: "OEBPS/ch2.xhtml",
+      content: `<html><body><h2 id="sec2">Signifiers</h2><p>Signifiers communicate where the action should take place.</p></body></html>`,
+    },
+    { name: "OEBPS/images/fig1.png", content: tinyPng },
+  ]);
+
+  const parsed = parseEpubBuffer(epubBuf);
+  eq(parsed.title, "Design of Everyday Things", "EPUB title");
+  eq(parsed.author, "Don Norman", "EPUB author");
+  eq(parsed.chapters.length, 2, "2 chapters in spine");
+  eq(parsed.toc.length, 2, "2 TOC entries");
+  eq(parsed.toc[0].title, "Affordances", "first TOC title");
+  eq(parsed.toc[0].chapterIndex, 0, "first TOC chapter index");
+  eq(parsed.toc[1].chapterIndex, 1, "second TOC chapter index");
+  eq(parsed.toc[1].fragment, "sec2", "second TOC fragment");
+  assert(!parsed.chapters[0].html.includes("<script"), "script tag stripped");
+  assert(parsed.chapters[0].html.includes("data:image/png;base64,"), "embedded image inlined");
+  assert(parsed.chapters[0].html.includes('data-epub-chapter="1"'), "internal chapter link rewritten");
+
+  // Unified File card (EPUB) + annotations + #file citation round-trip
+  await resetWithBoard("Reading Room");
+  const epubCard = createPdf("epub_123456.epub", "", "Design of Everyday Things.epub");
+  eq(fileFormatOf(epubCard), "epub", "format inferred as epub");
+  eq(fileFormatLabel(fileFormatOf(epubCard)), "EPUB", "format badge label");
+  eq(epubCard.title, "Design of Everyday Things", "strip .epub extension");
+  state().applyChange((cur) => {
+    cur.freeCards.push(createFreeCard(epubCard, 40, 40));
+  });
+
+  const ann = state().addPdfAnnotation(epubCard.id, {
+    page: 2,
+    kind: "text",
+    color: "purple",
+    rects: [],
+    chapterIndex: 1,
+    chapterTitle: "Signifiers",
+    startOffset: 10,
+    endOffset: 54,
+    quote: "Signifiers communicate where the action should take place.",
+    note: "Contrast with affordances",
+  });
+  assert(ann !== null, "EPUB annotation created");
+  eq(ann.chapterIndex, 1, "chapterIndex stored");
+  eq(ann.startOffset, 10, "startOffset stored");
+
+  const citeUrl = buildPdfCitationUrl({ pdfId: epubCard.id, page: 2, annotationId: ann.id, color: "purple", format: "epub" });
+  assert(citeUrl.startsWith("#file="), "EPUB citation uses #file= URL");
+  const parsedCite = parsePdfCitationUrl(citeUrl);
+  assert(parsedCite !== null, "#file= citation parses cleanly");
+  eq(parsedCite.pdfId, epubCard.id, "parsed card id");
+  eq(parsedCite.page, 2, "parsed chapter 1-based number");
+  eq(parsedCite.annotationId, ann.id, "parsed annotation id");
+  eq(parsedCite.color, "purple", "parsed highlight color");
+
+  const mdCite = formatPdfCitationMarkdown(epubCard, ann, "quote");
+  assert(mdCite.includes(citeUrl), "EPUB quote citation includes #file link");
+  assert(mdCite.includes("Contrast with affordances"), "EPUB quote citation includes note");
+
+  const jumped = state().jumpToPdfCitation(parsedCite.pdfId, parsedCite.page, parsedCite.annotationId);
+  assert(jumped, "clicking #file citation jumps to EPUB card");
+  eq(state().openPdfId, epubCard.id, "EPUB opened");
+  eq(state().pdfJumpTarget?.page, 2, "jump target chapter set");
 });
 
 /* ------------------------------------------------------------------ */

@@ -17,7 +17,7 @@ export function useItemResize(target: Target) {
   const column = "column" in target ? target.column : undefined;
   const nested = "card" in target;
   const card = nested ? target.card : free?.card;
-  const tile = !!free && card?.type === "folder";
+  const tile = !!free && (card?.type === "folder" || card?.type === "pdf");
   const pos = column ?? free;
   const id = column?.id ?? card!.id;
   const resizable = card?.type === "note" || card?.type === "image";

@@ -62,7 +62,7 @@ export function findEndpointElement(canvas: HTMLElement, id: string): HTMLElemen
  * so their square is the black icon tile; every other card uses its own border box.
  */
 export function connectorBoxElement(cardEl: HTMLElement): HTMLElement {
-  if (cardEl.classList.contains("folder-card") && cardEl.closest(".free-folder")) {
+  if (cardEl.classList.contains("folder-card") && cardEl.closest(".free-folder, .free-pdf")) {
     const tile = cardEl.querySelector<HTMLElement>(".folder-tile");
     if (tile) return tile;
   }
@@ -70,7 +70,7 @@ export function connectorBoxElement(cardEl: HTMLElement): HTMLElement {
 }
 
 function isFreeFolderCard(cardEl: HTMLElement): boolean {
-  return cardEl.classList.contains("folder-card") && Boolean(cardEl.closest(".free-folder"));
+  return cardEl.classList.contains("folder-card") && Boolean(cardEl.closest(".free-folder, .free-pdf"));
 }
 
 /**
