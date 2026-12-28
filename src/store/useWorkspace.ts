@@ -255,11 +255,8 @@ async function flushSaveQueue(): Promise<void> {
   } while (needsAnotherSave);
 }
 
-/** Build a fresh card for a toolbar tool. Image asks for a file first and returns null when cancelled. */
-async function buildToolCard(
-  type: ToolCardType,
-  presetAsset?: string,
-): Promise<{ card: Card; focusField: FocusRequest["field"] | null } | null> {
+/** Shared defaults for the temporary preview and the committed card. */
+export function createToolCard(type: ToolCardType, asset = ""): { card: Card; focusField: FocusRequest["field"] | null } {
   switch (type) {
     case "note":
       return { card: createNote("", "", "white"), focusField: "body" };
@@ -273,19 +270,27 @@ async function buildToolCard(
       return { card: createFolder("新建文件夹", undefined, "white"), focusField: null };
     case "doc":
       return { card: createDoc("", "", "white"), focusField: "title" };
-    case "image": {
-      if (presetAsset) return { card: createImage(presetAsset, "", "white"), focusField: null };
-      try {
-        const picked = await bridge().assets.pickImage();
-        if (!picked) return null;
-        return { card: createImage(picked.asset, "", "white"), focusField: null };
-      } catch (error) {
-        console.error("[Mila] 选择图片失败", error);
-        useWorkspace.getState().showToast("选择图片失败");
-        return null;
-      }
-    }
+    case "image":
+      return { card: createImage(asset, "", "white"), focusField: null };
   }
+}
+
+async function buildToolCard(type: ToolCardType, presetAsset?: string) {
+  if (type !== "image" || presetAsset) return createToolCard(type, presetAsset);
+  try {
+    const picked = await bridge().assets.pickImage();
+    return picked ? createToolCard(type, picked.asset) : null;
+  } catch (error) {
+    console.error("[Mila] 选择图片失败", error);
+    useWorkspace.getState().showToast("选择图片失败");
+    return null;
+  }
+}
+
+export function placeToolCard(card: Card, worldX: number, worldY: number) {
+  const type = card.type;
+  const width = type === "folder" ? FOLDER_SIZE : type === "note" || type === "image" ? NOTE_WIDTH : COLUMN_WIDTH;
+  return createFreeCard(card, round(worldX - width / 2), round(worldY - (type === "folder" ? 50 : 46)), width);
 }
 
 function cameraOf(state: Pick<StoreState, "doc" | "pathIds">): Camera | null {
@@ -890,11 +895,7 @@ export const useWorkspace = create<StoreState>((set, get) => ({
     const built = await buildToolCard(type, presetAsset);
     if (!built) return;
     const { card, focusField } = built;
-    const width = type === "folder" ? FOLDER_SIZE : type === "note" || type === "image" ? NOTE_WIDTH : COLUMN_WIDTH;
-    // Centre the new item on the pointer; a folder's icon tile is what sits under the cursor.
-    const x = round(type === "folder" ? worldX - FOLDER_SIZE / 2 : worldX - width / 2);
-    const y = round(type === "folder" ? worldY - 50 : worldY - 46);
-    const free = createFreeCard(card, x, y, width);
+    const free = placeToolCard(card, worldX, worldY);
     state.applyChange((current) => {
       current.freeCards.push(free);
     });

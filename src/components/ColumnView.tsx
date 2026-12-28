@@ -99,7 +99,7 @@ export function ColumnView({ column, selected, selectedCardId, onDragStart }: Co
   );
 }
 
-function ColumnSlot({ card, columnId, selected }: { card: Card; columnId: string; selected: boolean }) {
+export function ColumnSlot({ card, columnId, selected }: { card: Card; columnId: string; selected: boolean }) {
   const resize = useItemResize({ card, columnId });
   return (
     <div className={`column-card-slot${selected ? " selected" : ""}`} data-card-id={card.id} {...resize.attributes}>

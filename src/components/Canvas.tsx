@@ -1945,7 +1945,7 @@ interface FreeCardItemProps {
   onStartDrag: (event: ReactPointerEvent, cardId: string) => void;
 }
 
-function FreeCardItem({ free, selected, onStartDrag }: FreeCardItemProps) {
+export function FreeCardItem({ free, selected, onStartDrag }: FreeCardItemProps) {
   const resize = useItemResize({ free });
   return (
     <div

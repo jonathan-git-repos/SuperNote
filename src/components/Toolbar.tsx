@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { useMemo, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import {
   CalendarDays,
   CheckSquare,
@@ -13,44 +13,76 @@ import {
   StickyNote,
   X,
 } from "lucide-react";
-import { selectCamera, useWorkspace, type ToolCardType } from "../store/useWorkspace";
-import { createDropIndicator, DEFAULT_CAMERA, probeDrop, type ToolSnap } from "./Canvas";
+import { createToolCard, placeToolCard, selectCamera, useWorkspace, type ToolCardType } from "../store/useWorkspace";
+import { createColumn } from "../lib/model";
+import { DEFAULT_CONNECTOR_STYLE } from "../types";
+import { ColumnSlot, ColumnView } from "./ColumnView";
+import { clippedQuadraticConnector, connectorDash, connectorWidth } from "./Connectors";
+import { FreeCardItem, createDropIndicator, DEFAULT_CAMERA, probeDrop, type ToolSnap } from "./Canvas";
 import { SettingsDialog } from "./Overlays";
 
 type ToolId = ToolCardType | "column";
 type GhostId = ToolId | "connector";
 
-const TOOLS: Array<{ id: ToolId; label: string; title: string; ghost: string; icon: typeof StickyNote }> = [
-  { id: "note", label: "便签", title: "按住拖到画布上：新建便签", ghost: "新建便签", icon: StickyNote },
+type Preview = { type: GhostId; x: number; y: number; zoom: number; slot?: { columnId: string; width: number } };
+
+function ToolPreview({ preview }: { preview: Preview }) {
+  const { type, x, y, zoom, slot } = preview;
+  const item = useMemo(() => {
+    if (type === "column") return { column: createColumn("新分组", [], "plain", { x: -28, y: -20 }) };
+    if (type === "connector") return null;
+    return { free: placeToolCard(createToolCard(type).card, 0, 0) };
+  }, [type]);
+  let content;
+  if (!item) {
+    const width = connectorWidth(undefined, zoom);
+    const curve = clippedQuadraticConnector({ x: -80 * zoom, y: 0 }, { x: 80 * zoom, y: 0 }, 0, undefined, undefined, width);
+    content = <svg width="1" height="1" style={{ position: "absolute", overflow: "visible" }}>
+      <path d={curve.d} fill="none" stroke="var(--conn-default)" strokeWidth={width} strokeDasharray={connectorDash(DEFAULT_CONNECTOR_STYLE, width)} />
+      <path d={curve.arrow} fill="var(--conn-default)" />
+    </svg>;
+  } else if (item.column) {
+    content = <ColumnView column={item.column} selected={false} onDragStart={() => {}} />;
+  } else {
+    content = slot
+      ? <div style={{ width: slot.width, transform: "translate(-50%, -50%)" }}>
+          <ColumnSlot card={item.free.card} columnId={slot.columnId} selected={false} />
+        </div>
+      : <FreeCardItem free={item.free} selected={false} onStartDrag={() => {}} />;
+  }
+  return <div className="tool-preview" aria-hidden="true" inert
+    style={{ left: x, top: y, transform: type === "connector" ? undefined : `scale(${zoom})` }}>
+    {content}
+  </div>;
+}
+
+const TOOLS: Array<{ id: ToolId; label: string; title: string; icon: typeof StickyNote }> = [
+  { id: "note", label: "便签", title: "按住拖到画布上：新建便签", icon: StickyNote },
   {
     id: "doc",
     label: "笔记",
     title: "按住拖到画布上：新建长笔记（Markdown、图片、数学公式；双击卡片打开独立页面）",
-    ghost: "新建笔记",
     icon: FileText,
   },
-  { id: "todo", label: "待办", title: "按住拖到画布上：新建待办清单", ghost: "新建待办清单", icon: CheckSquare },
-  { id: "calendar", label: "日历", title: "拖到画布上新建日历，点击日期写下当天安排", ghost: "新建日历", icon: CalendarDays },
-  { id: "link", label: "链接", title: "按住拖到画布上：新建链接卡片", ghost: "新建链接卡片", icon: Link2 },
+  { id: "todo", label: "待办", title: "按住拖到画布上：新建待办清单", icon: CheckSquare },
+  { id: "calendar", label: "日历", title: "拖到画布上新建日历，点击日期写下当天安排", icon: CalendarDays },
+  { id: "link", label: "链接", title: "按住拖到画布上：新建链接卡片", icon: Link2 },
   {
     id: "folder",
     label: "文件夹",
     title: "按住拖到画布上：新建文件夹画板（大图标 + 名字，点击名字重命名，双击进入）",
-    ghost: "新建文件夹",
     icon: FolderPlus,
   },
-  { id: "column", label: "分组", title: "按住拖到画布上：新建分组", ghost: "新建分组", icon: Columns3 },
-  { id: "image", label: "图片", title: "按住拖到画布上：选择并放置一张图片", ghost: "选择图片…", icon: ImageIcon },
+  { id: "column", label: "分组", title: "按住拖到画布上：新建分组", icon: Columns3 },
+  { id: "image", label: "图片", title: "按住拖到画布上：选择并放置一张图片", icon: ImageIcon },
 ];
-
-const CONNECTOR_TOOL = { id: "connector" as const, label: "连线", ghost: "新建连线", icon: MoveRight };
 
 const HINT = (label: string): string => `按住左侧的「${label}」拖到画布上松手，就能放到想放的位置`;
 
 export function Toolbar({ toolSnap }: { toolSnap: React.RefObject<ToolSnap | null> }) {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
-  const [ghost, setGhost] = useState<{ type: GhostId; x: number; y: number } | null>(null);
+  const [ghost, setGhost] = useState<Preview | null>(null);
   const cancelRef = useRef<(() => void) | null>(null);
 
   useEffect(() => () => cancelRef.current?.(), []);
@@ -81,7 +113,6 @@ export function Toolbar({ toolSnap }: { toolSnap: React.RefObject<ToolSnap | nul
         document.body.classList.add("is-dragging-tool");
       }
       ev.preventDefault();
-      setGhost({ type: tool.id, x: lastX, y: lastY });
 
       // Show where a card would land: ring + insertion line when hovering an expanded column.
       const under = document.elementFromPoint(lastX, lastY) as HTMLElement | null;
@@ -92,8 +123,17 @@ export function Toolbar({ toolSnap }: { toolSnap: React.RefObject<ToolSnap | nul
       const rect = under?.closest(".canvas")?.getBoundingClientRect();
       const cam = selectCamera(useWorkspace.getState()) ?? DEFAULT_CAMERA;
       if (rect && overCanvas && target?.kind !== "column") {
-        toolSnap.current?.(tool.id, (lastX - rect.left - cam.x) / cam.zoom, (lastY - rect.top - cam.y) / cam.zoom, ev.altKey, true);
-      } else toolSnap.current?.(tool.id, 0, 0, true, false);
+        const x = (lastX - rect.left - cam.x) / cam.zoom;
+        const y = (lastY - rect.top - cam.y) / cam.zoom;
+        const point = toolSnap.current?.(tool.id, x, y, ev.altKey, true) ?? { x, y };
+        setGhost({ type: tool.id, zoom: cam.zoom, x: lastX + (point.x - x) * cam.zoom, y: lastY + (point.y - y) * cam.zoom });
+      } else {
+        toolSnap.current?.(tool.id, 0, 0, true, false);
+        const cards = under?.closest(".column")?.querySelector(".column-cards");
+        const slot = target?.kind === "column" && cards
+          ? { columnId: target.columnId, width: cards.getBoundingClientRect().width / cam.zoom } : undefined;
+        setGhost({ type: tool.id, x: lastX, y: lastY, zoom: cam.zoom, slot });
+      }
     };
 
     const finish = (commit: boolean, bypass = false): void => {
@@ -185,7 +225,7 @@ export function Toolbar({ toolSnap }: { toolSnap: React.RefObject<ToolSnap | nul
       moved = true;
       ev.preventDefault();
       document.body.classList.add("is-dragging-tool");
-      setGhost({ type: "connector", ...last });
+      setGhost({ type: "connector", ...last, zoom: selectCamera(useWorkspace.getState())?.zoom ?? DEFAULT_CAMERA.zoom });
     };
     const finish = (commit: boolean) => {
       window.removeEventListener("pointermove", move);
@@ -220,10 +260,6 @@ export function Toolbar({ toolSnap }: { toolSnap: React.RefObject<ToolSnap | nul
     window.addEventListener("pointercancel", cancel);
     window.addEventListener("keydown", key, true);
   };
-
-  const ghostTool = ghost
-    ? ghost.type === "connector" ? CONNECTOR_TOOL : TOOLS.find((tool) => tool.id === ghost.type) ?? null
-    : null;
 
   return (
     <>
@@ -317,14 +353,7 @@ export function Toolbar({ toolSnap }: { toolSnap: React.RefObject<ToolSnap | nul
         </div>
       )}
       {settingsOpen && <SettingsDialog onClose={() => setSettingsOpen(false)} />}
-      {ghost && ghostTool && (
-        <div className="tool-drag-ghost" style={{ left: ghost.x, top: ghost.y }} aria-hidden="true">
-          <span className="tool-drag-ghost-icon">
-            <ghostTool.icon size={15} strokeWidth={1.9} />
-          </span>
-          <span className="tool-drag-ghost-label">{ghostTool.ghost}</span>
-        </div>
-      )}
+      {ghost && <ToolPreview preview={ghost} />}
     </>
   );
 }
