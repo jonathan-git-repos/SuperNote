@@ -69,6 +69,7 @@ import { ColumnView } from "./ColumnView";
 import {
   ConnectorsLayer,
   anchorForCard,
+  anchorTowardCard,
   connectorBoxElement,
   connectorWidth,
   type ConnectorPreview,
@@ -183,23 +184,18 @@ export function createDropIndicator() {
 /* Magnetic snapping for connector drafts                              */
 /* ------------------------------------------------------------------ */
 
-const SNAP_SIDES: ConnectorSide[] = ["top", "right", "bottom", "left"];
-/** How close (canvas CSS px) the pointer must get to a card's edge midpoint to snap onto it. */
-const SNAP_RADIUS = 46;
+/** Pointer distance from an object's visible bounds, in canvas pixels. */
+const SNAP_RADIUS = 32;
 
 interface ConnectorSnap {
   cardId: string;
   cardEl: HTMLElement;
   side: ConnectorSide;
   anchor: Anchor;
+  center: Point;
 }
 
-/**
- * Find the connection point a connector draft should snap to:
- *  1. the nearest edge midpoint (anchor) of any visible card within SNAP_RADIUS of the pointer;
- *  2. otherwise, if the pointer is over a valid card, that card's side facing the fixed/source anchor.
- * Returns null on blank canvas so the draft can freely follow the pointer there.
- */
+/** Find the closest visible object within the magnetic range. */
 function findConnectorSnap(
   canvas: HTMLElement,
   canvasRect: DOMRect,
@@ -209,59 +205,27 @@ function findConnectorSnap(
   referencePoint: Point,
 ): ConnectorSnap | null {
   let best: ConnectorSnap | null = null;
-  let bestDist = SNAP_RADIUS;
-  const targets = canvas.querySelectorAll<HTMLElement>(".card[data-card-id], .column[data-column-id]");
-  for (const targetEl of targets) {
-    const targetId = targetEl.dataset.cardId ?? targetEl.dataset.columnId;
-    if (!targetId || targetId === excludeCardId) continue;
-    const box = connectorBoxElement(targetEl).getBoundingClientRect();
-    if (box.width < 2 || box.height < 2) continue; // cards in collapsed columns
-    for (const side of SNAP_SIDES) {
-      const anchor = anchorForCard(targetEl, side, canvasRect);
-      const edgePt = anchorForCard(targetEl, side, canvasRect, 0).point;
-      const dist = Math.min(
-        Math.hypot(anchor.point.x - px, anchor.point.y - py),
-        Math.hypot(edgePt.x - px, edgePt.y - py),
-      );
-      if (dist <= bestDist) {
-        bestDist = dist;
-        best = { cardId: targetId, cardEl: targetEl, side, anchor };
-      }
-    }
+  let bestScore = Infinity;
+  for (const target of canvas.querySelectorAll<HTMLElement>(".card[data-card-id], .column[data-column-id]")) {
+    const id = target.dataset.cardId ?? target.dataset.columnId;
+    if (!id || id === excludeCardId) continue;
+    const box = connectorBoxElement(target).getBoundingClientRect();
+    if (box.width < 2 || box.height < 2) continue;
+    const left = box.left - canvasRect.left, top = box.top - canvasRect.top;
+    const dx = Math.max(left - px, 0, px - (left + box.width));
+    const dy = Math.max(top - py, 0, py - (top + box.height));
+    const distance = Math.hypot(dx, dy);
+    if (distance > SNAP_RADIUS) continue;
+    // A card inside a group takes precedence when the pointer is over both.
+    const score = distance + (target.classList.contains("column") ? 0.5 : 0);
+    if (score >= bestScore) continue;
+    bestScore = score;
+    const rect = { left, top, width: box.width, height: box.height };
+    best = { cardId: id, cardEl: target, side: facingSide(referencePoint, rect),
+      anchor: anchorTowardCard(target, referencePoint, canvasRect),
+      center: { x: left + box.width / 2, y: top + box.height / 2 } };
   }
-  if (best) return best;
-
-  // Pointer is over a card or column (but not near any edge midpoint): snap to its facing side.
-  // Check cards before columns so hovering a card inside a column snaps to that card.
-  const under = document.elementFromPoint(canvasRect.left + px, canvasRect.top + py) as HTMLElement | null;
-  const underCard = under?.closest<HTMLElement>(".card");
-  const underCardId = underCard?.dataset.cardId;
-  if (underCard && underCardId && underCardId !== excludeCardId) {
-    const box = connectorBoxElement(underCard).getBoundingClientRect();
-    if (box.width < 2 || box.height < 2) return null;
-    const r = underCard.getBoundingClientRect();
-    const side = facingSide(referencePoint, {
-      left: r.left - canvasRect.left,
-      top: r.top - canvasRect.top,
-      width: r.width,
-      height: r.height,
-    });
-    return { cardId: underCardId, cardEl: underCard, side, anchor: anchorForCard(underCard, side, canvasRect) };
-  }
-  const underCol = under?.closest<HTMLElement>(".column");
-  const underColId = underCol?.dataset.columnId;
-  if (underCol && underColId && underColId !== excludeCardId) {
-    const r = underCol.getBoundingClientRect();
-    if (r.width < 2 || r.height < 2) return null;
-    const side = facingSide(referencePoint, {
-      left: r.left - canvasRect.left,
-      top: r.top - canvasRect.top,
-      width: r.width,
-      height: r.height,
-    });
-    return { cardId: underColId, cardEl: underCol, side, anchor: anchorForCard(underCol, side, canvasRect) };
-  }
-  return null;
+  return best;
 }
 
 export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: CanvasProps) {
@@ -282,6 +246,8 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
   const draftPathRef = useRef<SVGPathElement>(null);
   const draftArrowRef = useRef<SVGPathElement>(null);
   const draftDotRef = useRef<SVGCircleElement>(null);
+  const snapGuideRef = useRef<SVGLineElement>(null);
+  const snapCenterRef = useRef<SVGCircleElement>(null);
   const draftRingRef = useRef<SVGCircleElement>(null);
   const draftLayerRef = useRef<SVGSVGElement>(null);
   const suppressContextRef = useRef(false);
@@ -926,14 +892,21 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
     const group = canvas.querySelector<SVGElement>(`.connector-group[data-connector-id="${connectorId}"]`);
     const fixedPoint = end === "from" ? connector.toPoint : connector.fromPoint;
     const fixedElement = fixedId ? findEndpointElement(canvas, fixedId) : null;
-    const fixed = fixedElement
-      ? anchorForCard(fixedElement, end === "from" ? connector.toSide ?? "left" : connector.fromSide ?? "right", rect).point
+    const fixedRect = fixedElement ? connectorBoxElement(fixedElement).getBoundingClientRect() : null;
+    const fixed = fixedRect
+      ? { x: fixedRect.left - rect.left + fixedRect.width / 2, y: fixedRect.top - rect.top + fixedRect.height / 2 }
       : fixedPoint ? { x: cam.x + fixedPoint.x * cam.zoom, y: cam.y + fixedPoint.y * cam.zoom } : null;
     if (!fixed) return;
     let moved = false;
     let last = { x: event.clientX, y: event.clientY };
     let chosen: { cardId: string; side: ConnectorSide } | null = null;
     const start = { ...last };
+    const layer = draftLayerRef.current;
+    const guide = snapGuideRef.current;
+    const center = snapCenterRef.current;
+    layer?.style.setProperty("--draft-color", connector.color ?? "var(--conn-default)");
+    layer?.style.setProperty("--draft-width", `${connectorWidth(connector.width, cam.zoom)}px`);
+    layer?.style.setProperty("--draft-dash", connectorDash(connector.lineStyle ?? DEFAULT_CONNECTOR_STYLE, connectorWidth(connector.width, cam.zoom)) ?? "none");
     const move = (ev: PointerEvent) => {
       last = { x: ev.clientX, y: ev.clientY };
       if (!moved && Math.hypot(last.x - start.x, last.y - start.y) < 4) return;
@@ -943,6 +916,18 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
       const px = last.x - rect.left, py = last.y - rect.top;
       const found = findConnectorSnap(canvas, rect, px, py, fixedId, fixed);
       chosen = found ? { cardId: found.cardId, side: found.side } : null;
+      if (guide && center) {
+        guide.style.display = found ? "" : "none";
+        center.style.display = found ? "" : "none";
+        if (found) {
+          guide.setAttribute("x1", String(found.anchor.point.x));
+          guide.setAttribute("y1", String(found.anchor.point.y));
+          guide.setAttribute("x2", String(found.center.x));
+          guide.setAttribute("y2", String(found.center.y));
+          center.setAttribute("cx", String(found.center.x));
+          center.setAttribute("cy", String(found.center.y));
+        }
+      }
       const world = { x: round((px - cam.x) / cam.zoom), y: round((py - cam.y) / cam.zoom) };
       const candidate = { ...connector, [end]: found?.cardId ?? "",
         [end + "Side"]: found?.side ?? (end === "from" ? "right" : "left"),
@@ -957,6 +942,11 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
       if (group) group.style.opacity = "";
       setPreview(null); path.removeAttribute("d"); arrow.removeAttribute("d");
       draftLayerRef.current?.classList.remove("is-snapped");
+      if (guide) guide.style.display = "none";
+      if (center) center.style.display = "none";
+      layer?.style.removeProperty("--draft-color");
+      layer?.style.removeProperty("--draft-width");
+      layer?.style.removeProperty("--draft-dash");
     };
     const up = () => {
       cleanup();
@@ -1731,6 +1721,8 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
         <svg ref={draftLayerRef} className="connector-draft-layer" aria-hidden="true">
           <path ref={draftPathRef} className="connector-draft-path" />
           <path ref={draftArrowRef} className="connector-draft-arrow" />
+          <line ref={snapGuideRef} className="connector-snap-guide" style={{ display: "none" }} />
+          <circle ref={snapCenterRef} className="connector-snap-center" r="3" style={{ display: "none" }} />
           <circle ref={draftRingRef} className="connector-snap-ring" cx="-20" cy="-20" r="10" />
           <circle ref={draftDotRef} className="connector-draft-dot" cx="-20" cy="-20" r="4.5" style={{ opacity: 0 }} />
         </svg>

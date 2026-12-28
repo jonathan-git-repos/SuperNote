@@ -1010,6 +1010,14 @@ test("a folder's custom icon is editable, survives duplication and stays optiona
 /* Connector styling                                                   */
 /* ------------------------------------------------------------------ */
 
+test("automatic attachment follows the other endpoint around the entire object boundary", async () => {
+  const { anchorTowardRect } = await import("../src/components/Connectors");
+  const rect = { left: 0, top: 0, width: 200, height: 100 };
+  eq(anchorTowardRect(rect, { x: 300, y: 75 }, 0).point, { x: 200, y: 62.5 });
+  eq(anchorTowardRect(rect, { x: 140, y: 200 }, 0).point, { x: 113.33333333333333, y: 100 });
+  eq(anchorTowardRect(rect, { x: -100, y: 10 }, 0).point, { x: 0, y: 30 });
+});
+
 test("free connector endpoints, bend and mixed selection survive undo and normalization", async () => {
   await resetWithBoard("独立连线");
   state().addFreeNoteAt(40, 40);

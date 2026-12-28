@@ -125,6 +125,36 @@ export function anchorOnRect(rect: RectBox, side: ConnectorSide, gap = CONNECTOR
   }
 }
 
+/**
+ * Intersect a ray from the object centre with its boundary. The resulting
+ * attachment follows the other endpoint instead of sticking to a side midpoint.
+ */
+export function anchorTowardRect(rect: RectBox, toward: Point, gap = CONNECTOR_GAP): Anchor {
+  const cx = rect.left + rect.width / 2, cy = rect.top + rect.height / 2;
+  let dx = toward.x - cx, dy = toward.y - cy;
+  if (Math.abs(dx) + Math.abs(dy) < 0.001) dx = 1;
+  const tx = Math.abs(dx) < .001 ? Infinity : rect.width / 2 / Math.abs(dx);
+  const ty = Math.abs(dy) < .001 ? Infinity : rect.height / 2 / Math.abs(dy);
+  const t = Math.min(tx, ty);
+  const normal = tx <= ty ? { x: Math.sign(dx), y: 0 } : { x: 0, y: Math.sign(dy) };
+  return {
+    point: { x: cx + dx * t + normal.x * gap, y: cy + dy * t + normal.y * gap },
+    normal, span: normal.x ? rect.height : rect.width,
+  };
+}
+
+export function anchorTowardCard(cardEl: HTMLElement, toward: Point, canvasRect: { left: number; top: number }): Anchor {
+  const visible = connectorBoxElement(cardEl).getBoundingClientRect();
+  const rect = { left: visible.left - canvasRect.left, top: visible.top - canvasRect.top,
+    width: visible.width, height: visible.height };
+  const clearance = isFreeFolderCard(cardEl) ? Math.min(CONNECTOR_GAP, visible.width * .155) : CONNECTOR_GAP;
+  const anchor = anchorTowardRect(rect, toward, clearance);
+  if (isFreeFolderCard(cardEl) && anchor.normal.y > 0) {
+    anchor.point.y = cardEl.getBoundingClientRect().bottom - canvasRect.top + clearance;
+  }
+  return anchor;
+}
+
 /** Which side of `rect` should receive a line coming from `point`. */
 export function facingSide(point: Point, rect: RectBox): ConnectorSide {
   const dx = point.x - (rect.left + rect.width / 2);
@@ -339,14 +369,15 @@ export function layoutConnectors(canvas: HTMLElement, connectors: Connector[], z
     const fr = fromEl && connectorBoxElement(fromEl).getBoundingClientRect();
     const tr = toEl && connectorBoxElement(toEl).getBoundingClientRect();
     if ((fr && (fr.width < 2 || fr.height < 2)) || (tr && (tr.width < 2 || tr.height < 2))) continue;
-    const fromSide = connector.fromSide ?? "right";
-    const toSide = connector.toSide ?? "left";
     const cam = selectCamera(useWorkspace.getState()) ?? { x: 108, y: 56, zoom: 1 };
     const world = (p: Point): Point => ({ x: cam.x + p.x * zoom, y: cam.y + p.y * zoom });
-    const a = fromEl ? anchorForCard(fromEl, fromSide, cRect)
-      : { point: world(connector.fromPoint!), normal: { x: 1, y: 0 }, span: 1 };
-    const b = toEl ? anchorForCard(toEl, toSide, cRect)
-      : { point: world(connector.toPoint!), normal: { x: -1, y: 0 }, span: 1 };
+    const center = (rect: DOMRect): Point => ({ x: rect.left - cRect.left + rect.width / 2, y: rect.top - cRect.top + rect.height / 2 });
+    const fromCenter = fr ? center(fr) : world(connector.fromPoint!);
+    const toCenter = tr ? center(tr) : world(connector.toPoint!);
+    const a = fromEl ? anchorTowardCard(fromEl, toCenter, cRect)
+      : { point: fromCenter, normal: { x: 1, y: 0 }, span: 1 };
+    const b = toEl ? anchorTowardCard(toEl, fromCenter, cRect)
+      : { point: toCenter, normal: { x: -1, y: 0 }, span: 1 };
     const width = connectorWidth(connector.width, zoom);
     measured.push({ connector, a, b, width });
   }
@@ -599,18 +630,21 @@ export function ConnectorsLayer({
                   >
                     <title>{end === "from" ? "按住拖动起点：拉开并重新连接到另一张卡片或边缘" : "按住拖动箭头端：拉开并重新连接到另一张卡片或边缘"}</title>
                   </circle>
-                  {selected && <circle className="connector-control-dot" cx={pt.x} cy={pt.y} r="4" pointerEvents="none" />}
+                  {selected && <circle className="connector-control-dot" cx={pt.x} cy={pt.y} r="2.6" pointerEvents="none" />}
 
                 </g>
               );
             })}
-            {selected && <circle className="connector-bend-handle"
+            {selected && <>
+              <circle className="connector-bend-dot" cx={g.mid.x} cy={g.mid.y} r="2.6" />
+              <circle className="connector-bend-handle"
               cx={g.mid.x}
               cy={g.mid.y}
-              r="6" onPointerDown={(event: ReactPointerEvent) => {
+              r="12" onPointerDown={(event: ReactPointerEvent) => {
                 event.preventDefault(); event.stopPropagation();
                 const rect = canvasRef.current?.getBoundingClientRect();
                 const handle = event.currentTarget;
+                const dot = handle.previousElementSibling;
                 if (!rect) return;
                 const dx = g.end.x - g.start.x, dy = g.end.y - g.start.y;
                 const len = Math.max(1, Math.hypot(dx, dy));
@@ -618,12 +652,15 @@ export function ConnectorsLayer({
                 const move = (ev: PointerEvent) => {
                   bend = ((ev.clientX - rect.left - (g.start.x + g.end.x)/2) * -dy / len
                     + (ev.clientY - rect.top - (g.start.y + g.end.y)/2) * dx / len) / zoom;
+                  if (!ev.altKey && Math.abs(bend * zoom) <= 8) bend = 0;
                   const line = canvasRef.current?.querySelector<SVGPathElement>(`.connector-group[data-connector-id="${g.id}"] .connector-line`);
                   const arrow = canvasRef.current?.querySelector<SVGPathElement>(`.connector-group[data-connector-id="${g.id}"] .connector-arrowhead`);
                   const curve = customConnectorCurve(g.start, g.end, bend * zoom, width);
                   line?.setAttribute("d", curve.d); arrow?.setAttribute("d", curve.arrow);
                   handle.setAttribute("cx", String((g.start.x + g.end.x)/2 - dy/len*bend*zoom));
                   handle.setAttribute("cy", String((g.start.y + g.end.y)/2 + dx/len*bend*zoom));
+                  dot?.setAttribute("cx", handle.getAttribute("cx")!);
+                  dot?.setAttribute("cy", handle.getAttribute("cy")!);
                 };
                 const cleanup = () => {
                   window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", finish);
@@ -634,7 +671,8 @@ export function ConnectorsLayer({
                 const key = (ev: KeyboardEvent) => { if (ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); cancel(); } };
                 window.addEventListener("pointermove", move); window.addEventListener("pointerup", finish);
                 window.addEventListener("pointercancel", cancel); window.addEventListener("keydown", key, true);
-              }}><title>拖动调整弧度</title></circle>}
+              }}><title>拖动调整弧度，靠近直线时自动吸附</title></circle>
+            </>}
           </g>
         );
       })}

@@ -185,6 +185,17 @@ export function Toolbar({ toolSnap }: { toolSnap: React.RefObject<ToolSnap | nul
               </button>
             );
           })}
+          <button type="button" className="tool-btn tool-connector" title="新建连线" aria-label="新建连线"
+            onClick={() => {
+              const canvas = document.querySelector<HTMLElement>(".canvas");
+              if (!canvas) return;
+              const cam = selectCamera(useWorkspace.getState()) ?? DEFAULT_CAMERA;
+              useWorkspace.getState().addFreeConnector((canvas.clientWidth / 2 - cam.x) / cam.zoom,
+                (canvas.clientHeight / 2 - cam.y) / cam.zoom);
+            }}>
+            <span className="tool-icon"><MoveRight size={19} strokeWidth={1.8} /></span>
+            <span className="tool-label">连线</span>
+          </button>
         </div>
         <div className="toolbar-bottom">
           <button
@@ -217,19 +228,6 @@ export function Toolbar({ toolSnap }: { toolSnap: React.RefObject<ToolSnap | nul
           </button>
         </div>
       </aside>
-      <div className="connector-tools" role="toolbar" aria-label="连线工具">
-        <button type="button" className="tool-btn tool-connector" title="新建连线" aria-label="新建连线"
-          onClick={() => {
-            const canvas = document.querySelector<HTMLElement>(".canvas");
-            if (!canvas) return;
-            const cam = selectCamera(useWorkspace.getState()) ?? DEFAULT_CAMERA;
-            useWorkspace.getState().addFreeConnector((canvas.clientWidth / 2 - cam.x) / cam.zoom,
-              (canvas.clientHeight / 2 - cam.y) / cam.zoom);
-          }}>
-          <span className="tool-icon"><MoveRight size={19} strokeWidth={1.8} /></span>
-          <span className="tool-label">连线</span>
-        </button>
-      </div>
       {helpOpen && (
         <div className="toolbar-help-popover" role="dialog" aria-label="快捷键与操作提示">
           <button type="button" className="help-close" aria-label="关闭" onClick={() => setHelpOpen(false)}>
