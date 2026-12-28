@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
-import { COLUMN_MIN_WIDTH, FOLDER_INSET, FOLDER_SIZE, NOTE_WIDTH, round } from "../lib/model";
+import { COLUMN_WIDTH, COLUMN_MIN_WIDTH, FOLDER_INSET, FOLDER_SIZE, NOTE_WIDTH, round } from "../lib/model";
 import { selectCamera, useWorkspace } from "../store/useWorkspace";
 import type { Card, Column, FreeCard } from "../types";
 
@@ -19,10 +19,13 @@ export function useItemResize(target: Target) {
   const tile = !!free && card?.type === "folder";
   const pos = column ?? free;
   const id = column?.id ?? card!.id;
-  const height = column?.collapsed ? undefined : preview?.height ?? column?.height ?? card?.height;
+  const resizable = card?.type === "note" || card?.type === "image";
+  const height = card?.type === "note" ? preview?.height ?? card.height : undefined;
   const style: CSSProperties = {
     left: preview?.x ?? pos?.x, top: preview?.y ?? pos?.y,
-    width: preview?.width ?? pos?.width ?? (nested ? card?.columnWidth : tile ? FOLDER_SIZE : NOTE_WIDTH),
+    width: column ? COLUMN_WIDTH : tile ? FOLDER_SIZE :
+      !resizable ? (nested ? undefined : COLUMN_WIDTH) :
+      preview?.width ?? pos?.width ?? (nested ? card?.columnWidth : NOTE_WIDTH),
     height: tile ? undefined : height,
     ...(tile && { "--tile-height": (height ?? 92) + "px", "--tile-inset": FOLDER_INSET + "px" }),
   };
@@ -71,11 +74,16 @@ export function useItemResize(target: Target) {
       const dx = ev.clientX - x, dy = ev.clientY - y;
       if (!size && Math.hypot(dx, dy) < 2) return;
       size = {};
-      if ((west || dir.includes("e")) && dx !== 0) {
+      if (card?.type === "image") {
+        const image = host.querySelector<HTMLImageElement>(".image-wrap img");
+        const ratio = image?.naturalWidth && image.naturalHeight ? image.naturalHeight / image.naturalWidth : h / w;
+        const delta = (dx + dy * ratio) / (1 + ratio * ratio) / zoom;
+        size.width = round(Math.min(maxWidth, Math.max(minWidth, w + delta)));
+      } else if ((west || dir.includes("e")) && dx !== 0) {
         size.width = round(Math.min(maxWidth, Math.max(minWidth, w + (west ? -dx : dx) / zoom)));
         if (west && pos) size.x = round(pos.x + w - size.width);
       }
-      if ((north || dir.includes("s")) && dy !== 0) {
+      if (card?.type !== "image" && (north || dir.includes("s")) && dy !== 0) {
         size.height = round(Math.max(minHeight, h + (north ? -dy : dy) / zoom));
         if (north && pos) size.y = round(pos.y + h - size.height);
       }
@@ -115,7 +123,7 @@ export function useItemResize(target: Target) {
   return {
     attributes: { style, "data-sized": !tile && height ? "true" : undefined, "data-resizing": preview ? "true" : undefined },
     handles: (
-      card?.type === "folder" ? null : <div className="resize-frame" aria-hidden="true" onDoubleClick={(ev) => {
+      !resizable ? null : <div className="resize-frame" aria-hidden="true" onDoubleClick={(ev) => {
         ev.preventDefault();
         ev.stopPropagation();
         save(nested ? { height: undefined, width: undefined } : { height: undefined });

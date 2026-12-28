@@ -1118,7 +1118,7 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
       }
       targets ??= [...current.freeCards.map(measureFreeBox), ...current.columns.map(measureColumnBox)];
       const isFolder = type === "folder";
-      const width = type === "column" ? COLUMN_WIDTH : isFolder ? 92 : NOTE_WIDTH;
+      const width = isFolder ? 92 : type === "note" || type === "image" ? NOTE_WIDTH : COLUMN_WIDTH;
       const heights = { column: 126, note: 52, folder: 120, todo: 112, image: 220, link: 160, calendar: 310, doc: 168 };
       const box = { id: "new", x: x - (type === "column" ? 28 : width / 2),
         y: y - (type === "column" ? 20 : isFolder ? 50 : 46), width, height: heights[type], isFolder };
@@ -1144,7 +1144,7 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
         ...selectedFree.map((f) => {
           const box = measureFreeBox(f);
           // Reserve the full caption width in rows and grids.
-          return box.isFolder && !mode.startsWith("align-") ? { ...box, x: f.x, width: f.width } : box;
+          return box.isFolder && !mode.startsWith("align-") ? { ...box, x: f.x, width: FOLDER_SIZE } : box;
         }),
         ...selectedCols.map((c) => measureColumnBox(c)),
       ];
@@ -1575,7 +1575,8 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
     const zoom = selectCamera(state0)?.zoom ?? 1;
     const others = [...boardNow.freeCards.map(measureFreeBox), ...boardNow.columns.map(measureColumnBox)];
     const folder = loc.card.type === "folder";
-    const freeWidth = loc.card.columnWidth ?? (folder ? FOLDER_SIZE : NOTE_WIDTH);
+    const freeWidth = folder ? FOLDER_SIZE : loc.card.type === "note" || loc.card.type === "image"
+      ? loc.card.columnWidth ?? NOTE_WIDTH : COLUMN_WIDTH;
     let placement: Point | null = null;
     const rect = cardEl.getBoundingClientRect();
     const grabOffsetX = event.clientX - rect.left;
@@ -1613,7 +1614,7 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
         document.body.classList.add("is-dragging-card");
         ghost = document.createElement("div");
         ghost.className = folder ? "drag-ghost free-folder" : "drag-ghost";
-        if (loc.card.height) {
+        if (loc.card.type === "note" && loc.card.height) {
           if (folder) ghost.style.setProperty("--tile-height", loc.card.height + "px");
           else {
             ghost.dataset.sized = "true";

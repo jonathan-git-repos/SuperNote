@@ -442,7 +442,7 @@ test("moveCardTo carries full card contents across columns and back out to the c
   state().moveCardTo(todoId, { kind: "free", x: 111.11, y: 222.22 });
   eq(board().columns[1].cards.length, 0);
   const free = board().freeCards[0];
-  eq([free.x, free.y, free.width], [111.1, 222.2, NOTE_WIDTH]);
+  eq([free.x, free.y, free.width], [111.1, 222.2, COLUMN_WIDTH]);
   eq(free.card.id, todoId);
   eq((free.card as TodoCard).items[0].done, true);
   eq(state().selection, { kind: "card", id: todoId });
@@ -1159,7 +1159,7 @@ test("addFreeCardAt drops tool cards centred on a world point", async () => {
 
   await state().addFreeCardAt("todo", 100, 120);
   free = board().freeCards[1];
-  eq([free.x, free.y], [100 - NOTE_WIDTH / 2, 74]);
+  eq([free.x, free.y], [100 - COLUMN_WIDTH / 2, 74]);
   eq(free.card.type, "todo");
   eq(state().focusRequest?.field, "title");
 
@@ -1842,7 +1842,7 @@ test("doc cards: created by the toolbar builder, clonable, normalized, and usabl
   await state().addFreeCardAt("doc", 420, 300);
   const free = board().freeCards[0];
   eq(free.card.type, "doc");
-  eq([free.x, free.y, free.width], [420 - NOTE_WIDTH / 2, 300 - 46, NOTE_WIDTH]);
+  eq([free.x, free.y, free.width], [420 - COLUMN_WIDTH / 2, 300 - 46, COLUMN_WIDTH]);
   const docCard = free.card as DocCard;
   eq([docCard.title, docCard.markdown, docCard.color], ["", "", "white"]);
   eq(state().focusRequest?.field, "title");

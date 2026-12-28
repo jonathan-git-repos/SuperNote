@@ -862,7 +862,7 @@ export const useWorkspace = create<StoreState>((set, get) => ({
     const built = await buildToolCard(type);
     if (!built) return;
     const { card, focusField } = built;
-    const width = type === "folder" ? FOLDER_SIZE : NOTE_WIDTH;
+    const width = type === "folder" ? FOLDER_SIZE : type === "note" || type === "image" ? NOTE_WIDTH : COLUMN_WIDTH;
     const heightGuess = type === "calendar" ? 310 : type === "note" ? 52 : type === "folder" ? FOLDER_SIZE : type === "image" ? 260 : type === "doc" ? 190 : 160;
 
     const x = round(centerX - width / 2 + cascade);
@@ -883,7 +883,7 @@ export const useWorkspace = create<StoreState>((set, get) => ({
     const built = await buildToolCard(type, presetAsset);
     if (!built) return;
     const { card, focusField } = built;
-    const width = type === "folder" ? FOLDER_SIZE : NOTE_WIDTH;
+    const width = type === "folder" ? FOLDER_SIZE : type === "note" || type === "image" ? NOTE_WIDTH : COLUMN_WIDTH;
     // Centre the new item on the pointer; a folder's icon tile is what sits under the cursor.
     const x = round(type === "folder" ? worldX - FOLDER_SIZE / 2 : worldX - width / 2);
     const y = round(type === "folder" ? worldY - 50 : worldY - 46);
@@ -924,7 +924,7 @@ export const useWorkspace = create<StoreState>((set, get) => ({
     // Dropping a new column near an existing one snaps it flush beside it with the same small gap.
     const snap = positioned ? { x: round(worldX - 28), y: round(worldY - 20) } : snapColumnPosition(
       { id: "new-column", x: round(worldX - 28), y: round(worldY - 20), width: COLUMN_WIDTH },
-      board.columns.map((c) => ({ id: c.id, x: c.x, y: c.y, width: c.width })),
+      board.columns.map((c) => ({ id: c.id, x: c.x, y: c.y, width: COLUMN_WIDTH })),
     );
     const column = createColumn("新分组", [], "plain", {
       x: snap.x,
@@ -941,7 +941,7 @@ export const useWorkspace = create<StoreState>((set, get) => ({
     const state = get();
     if (!state.doc) return;
     const board = currentBoard(state.doc.root, state.pathIds);
-    const maxRight = board.columns.length > 0 ? Math.max(...board.columns.map((c) => c.x + c.width)) + 18 : 0;
+    const maxRight = board.columns.length > 0 ? Math.max(...board.columns.map((c) => c.x + COLUMN_WIDTH)) + 18 : 0;
     const top = board.columns.length > 0 ? topColumnY(board) : 0;
     const column = createColumn("新分组", [], "plain", { x: maxRight, y: top, width: COLUMN_WIDTH });
     state.applyChange((current) => {
@@ -1169,7 +1169,8 @@ export const useWorkspace = create<StoreState>((set, get) => ({
       state.moveFreeCard(cardId, fx, fy);
       return;
     }
-    const width = card.columnWidth ?? (card.type === "folder" ? FOLDER_SIZE : NOTE_WIDTH);
+    const width = card.type === "folder" ? card.columnWidth ?? FOLDER_SIZE : card.type === "note" || card.type === "image"
+      ? card.columnWidth ?? NOTE_WIDTH : COLUMN_WIDTH;
     const copy = structuredClone(card);
     delete copy.columnWidth;
     state.applyChange((current) => {

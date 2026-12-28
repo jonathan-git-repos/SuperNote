@@ -93,6 +93,10 @@ body.resizing-item, body.resizing-item * { user-select: none !important; cursor:
 [data-sized] > .card-image .image-wrap img { height: 100%; max-height: none; object-fit: contain; }
 [data-sized] > .card-image .image-caption { flex: none; }
 
+.card-image .image-wrap:not(.is-empty):not(.is-broken) { min-height: 0; }
+.card-image .image-wrap img { max-height: none; height: auto; object-fit: fill; }
+.card-image:hover .image-wrap img { transform: none; }
+
 .free-folder > .card.folder-card { width: 100%; }
 .free-folder > .card.folder-card .folder-tile {
   width: calc(100% - 2 * var(--tile-inset, 30px));
