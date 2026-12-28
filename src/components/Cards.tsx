@@ -1,3 +1,4 @@
+import { tr, isChinese } from "../lib/i18n";
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { Check, ExternalLink, FileText, Image as ImageIcon, ImagePlus, Link2, Plus, X } from "lucide-react";
 import type { Card, ConnectorSide, DocCard, FolderCard, ImageCard, LinkCard, NoteCard, TodoCard } from "../types";
@@ -17,17 +18,17 @@ export interface CardViewProps {
 }
 
 export const CONNECT_SIDES: Array<{ side: ConnectorSide; label: string }> = [
-  { side: "top", label: "从顶部拖出连线" },
-  { side: "right", label: "从右侧拖出连线" },
-  { side: "bottom", label: "从底部拖出连线" },
-  { side: "left", label: "从左侧拖出连线" },
+  { side: "top", get label() { return tr("Drag from the top to connect", "从顶部拖出连线"); } },
+  { side: "right", get label() { return tr("Drag from the right to connect", "从右侧拖出连线"); } },
+  { side: "bottom", get label() { return tr("Drag from the bottom to connect", "从底部拖出连线"); } },
+  { side: "left", get label() { return tr("Drag from the left to connect", "从左侧拖出连线"); } },
 ];
 
 const FOLDER_TITLE_MAX = 32;
 
 function FolderCardView({ card, columnId }: { card: FolderCard; columnId?: string }) {
   const custom = Boolean(!card.iconAsset && card.icon && card.icon !== "folder");
-  const displayTitle = card.title || "新建文件夹";
+  const displayTitle = card.title || tr("New folder", "新建文件夹");
   // Click the name once to rename it right in place (no dialog): the label turns into a small text
   // field with the current name selected. Enter / clicking elsewhere saves, Esc throws the change away.
   const [editing, setEditing] = useState(false);
@@ -77,7 +78,7 @@ function FolderCardView({ card, columnId }: { card: FolderCard; columnId?: strin
     <div
       className="folder-main"
       role="button"
-      title={`${displayTitle} · ${folderIconLabel(card.icon, Boolean(card.iconAsset))} · 点击名字重命名，双击图标进入`}
+      title={(isChinese() ? `${displayTitle} · ${folderIconLabel(card.icon, Boolean(card.iconAsset))} · 点击名字重命名，双击图标进入` : `${displayTitle} · ${folderIconLabel(card.icon, Boolean(card.iconAsset))} · Click the name to rename or double-click the icon to open`)}
     >
       {/* On the free canvas this is a black icon tile with the title underneath;
           inside a column the same markup lays out as a compact horizontal row. */}
@@ -95,8 +96,8 @@ function FolderCardView({ card, columnId }: { card: FolderCard; columnId?: strin
             value={draft}
             maxLength={FOLDER_TITLE_MAX}
             spellCheck={false}
-            aria-label="重命名文件夹"
-            title="回车或点击别处保存，Esc 取消"
+            aria-label={tr("Rename folder", "重命名文件夹")}
+            title={tr("Enter or click away to save. Esc to cancel.", "回车或点击别处保存，Esc 取消")}
             onChange={(event) => setDraft(event.target.value)}
             onBlur={commit}
             onPointerDown={(event) => event.stopPropagation()}
@@ -119,7 +120,7 @@ function FolderCardView({ card, columnId }: { card: FolderCard; columnId?: strin
         ) : (
           <span
             className="folder-label"
-            title="点击重命名"
+            title={tr("Click to rename", "点击重命名")}
             onPointerDown={(event) => {
               if (event.button === 0) pressPosRef.current = { x: event.clientX, y: event.clientY };
             }}
@@ -162,17 +163,17 @@ function DocCardView({ card, columnId }: { card: DocCard; columnId?: string }) {
       <div className="doc-card-head">
         <span className="doc-badge">
           <FileText size={12} />
-          <span>笔记</span>
+          <span>{tr("Note", "笔记")}</span>
         </span>
-        <span className="doc-open-hint" aria-hidden="true">双击打开</span>
+        <span className="doc-open-hint" aria-hidden="true">{tr("Double-click to open", "双击打开")}</span>
       </div>
       <Editable
         ref={titleRef}
         className="card-title doc-title"
         value={card.title}
-        placeholder="未命名笔记"
+        placeholder={tr("Untitled note", "未命名笔记")}
         singleLine
-        ariaLabel="笔记标题"
+        ariaLabel={tr("Note title", "笔记标题")}
         onFocus={() => st().beginEdit()}
         onBlur={() => st().endEdit()}
         onCommit={(value) =>
@@ -198,7 +199,7 @@ export function ConnectHandles() {
           type="button"
           className={`connect-handle is-${side}`}
           data-side={side}
-          title={`${label}：拖到另一张卡片上松开`}
+          title={(isChinese() ? `${label}：拖到另一张卡片上松开` : `${label}: Drop on another card`)}
           aria-label={label}
         >
           <span className="connect-handle-dot" />
@@ -229,8 +230,8 @@ function NoteCardView({ card, columnId }: { card: NoteCard; columnId?: string })
       editable={editing}
       onDoubleClick={() => setEditing(true)}
       value={noteText(card)}
-      placeholder="写点什么…"
-      ariaLabel="便签正文"
+      placeholder={tr("Write something…", "写点什么…")}
+      ariaLabel={tr("Sticky note text", "便签正文")}
       onFocus={() => st().beginEdit()}
       onBlur={() => { st().endEdit(); setEditing(false); }}
       onCommit={(value) =>
@@ -274,9 +275,9 @@ function TodoCardView({ card, columnId }: { card: TodoCard; columnId?: string })
         ref={titleRef}
         className="card-title todo-title"
         value={card.title}
-        placeholder="待办清单"
+        placeholder={tr("To-do list", "待办清单")}
         singleLine
-        ariaLabel="待办清单标题"
+        ariaLabel={tr("List title", "待办清单标题")}
         onFocus={() => st().beginEdit()}
         onBlur={() => st().endEdit()}
         onCommit={(value) =>
@@ -302,7 +303,7 @@ function TodoCardView({ card, columnId }: { card: TodoCard; columnId?: string })
               className="todo-check"
               role="checkbox"
               aria-checked={item.done}
-              title={item.done ? "标记为未完成" : "标记为已完成"}
+              title={item.done ? tr("Mark incomplete", "标记为未完成") : tr("Mark complete", "标记为已完成")}
               onPointerDown={(event) => event.stopPropagation()}
               onClick={() =>
                 st().updateCard(card.id, columnId, (c) => {
@@ -320,9 +321,9 @@ function TodoCardView({ card, columnId }: { card: TodoCard; columnId?: string })
               }}
               className="todo-text"
               value={item.text}
-              placeholder="待办事项"
+              placeholder={tr("To-do item", "待办事项")}
               singleLine
-              ariaLabel="待办事项"
+              ariaLabel={tr("To-do item", "待办事项")}
               onFocus={() => st().beginEdit()}
               onBlur={() => st().endEdit()}
               onCommit={(value) =>
@@ -340,8 +341,8 @@ function TodoCardView({ card, columnId }: { card: TodoCard; columnId?: string })
             <button
               type="button"
               className="todo-remove"
-              title="删除这一项"
-              aria-label="删除这一项"
+              title={tr("Delete item", "删除这一项")}
+              aria-label={tr("Delete item", "删除这一项")}
               onPointerDown={(event) => event.stopPropagation()}
               onClick={() =>
                 st().updateCard(card.id, columnId, (c) => {
@@ -367,7 +368,7 @@ function TodoCardView({ card, columnId }: { card: TodoCard; columnId?: string })
           onClick={() => st().addTodoItem(card.id, columnId)}
         >
           <Plus size={14} />
-          <span>添加一项</span>
+          <span>{tr("Add item", "添加一项")}</span>
         </button>
         {card.items.length > 0 && (
           <div className="todo-progress-wrap">
@@ -469,7 +470,7 @@ function LinkCardView({ card, columnId }: { card: LinkCard; columnId?: string })
     if (!normalizedUrl) {
       setInvalid(Boolean((urlValue || card.url).trim()));
       inputRef.current?.focus();
-      st().showToast("先粘贴一个有效的链接，再打开");
+      st().showToast(tr("Paste a valid URL first", "先粘贴一个有效的链接，再打开"));
       return;
     }
     void window.mila?.shell.openExternal(normalizedUrl);
@@ -504,22 +505,22 @@ function LinkCardView({ card, columnId }: { card: LinkCard; columnId?: string })
         }}
         title={
           !card.asset
-            ? "点击选择一张自定义图片（也可直接拖入图片）"
+            ? tr("Click to choose a cover or drop an image here", "点击选择一张自定义图片（也可直接拖入图片）")
             : failed
-              ? "图片找不到，点击重新选择"
+              ? tr("Image missing. Click to replace it.", "图片找不到，点击重新选择")
               : normalizedUrl
-                ? "点击直接打开链接 · 按住拖动卡片"
-                : "粘贴下方网址后，点击图片即可直达链接"
+                ? tr("Click to open the link or drag to move the card", "点击直接打开链接 · 按住拖动卡片")
+                : tr("Paste a URL below to open it from this image", "粘贴下方网址后，点击图片即可直达链接")
         }
       >
         {src && !failed ? (
           <>
-            <img src={src} alt={card.description || "链接封面"} draggable={false} onError={() => setFailed(true)} />
+            <img src={src} alt={card.description || tr("Link cover", "链接封面")} draggable={false} onError={() => setFailed(true)} />
             <button
               type="button"
               className="link-cover-change"
-              title="更换图片"
-              aria-label="更换图片"
+              title={tr("Replace image", "更换图片")}
+              aria-label={tr("Replace image", "更换图片")}
               onPointerDown={(event) => event.stopPropagation()}
               onClick={(event) => {
                 event.stopPropagation();
@@ -531,14 +532,14 @@ function LinkCardView({ card, columnId }: { card: LinkCard; columnId?: string })
             {normalizedUrl && (
               <span className="link-cover-open-pill" aria-hidden="true">
                 <ExternalLink size={11} />
-                <span>打开</span>
+                <span>{tr("Open", "打开")}</span>
               </span>
             )}
           </>
         ) : (
           <div className="link-cover-empty">
             <ImagePlus size={20} strokeWidth={1.65} />
-            <span>{failed ? "图片找不到，点击重新选择" : "点击或拖入图片"}</span>
+            <span>{failed ? tr("Image missing. Click to replace it.", "图片找不到，点击重新选择") : tr("Click or drop an image", "点击或拖入图片")}</span>
           </div>
         )}
       </div>
@@ -549,10 +550,10 @@ function LinkCardView({ card, columnId }: { card: LinkCard; columnId?: string })
           ref={inputRef}
           className="link-input"
           type="text"
-          placeholder="粘贴网址，回车确认"
+          placeholder={tr("Paste a URL and press Enter", "粘贴网址，回车确认")}
           spellCheck={false}
           autoComplete="off"
-          aria-label="链接地址"
+          aria-label={tr("URL", "链接地址")}
           value={urlValue}
           onPointerDown={(event) => event.stopPropagation()}
           onFocus={() => st().beginEdit()}
@@ -580,8 +581,8 @@ function LinkCardView({ card, columnId }: { card: LinkCard; columnId?: string })
         <button
           type="button"
           className="link-open"
-          title="打开链接"
-          aria-label="打开链接"
+          title={tr("Open link", "打开链接")}
+          aria-label={tr("Open link", "打开链接")}
           onPointerDown={(event) => event.stopPropagation()}
           onClick={openLink}
         >
@@ -592,8 +593,8 @@ function LinkCardView({ card, columnId }: { card: LinkCard; columnId?: string })
       <Editable
         className="card-body link-desc"
         value={card.description}
-        placeholder="配一句说明…"
-        ariaLabel="链接说明"
+        placeholder={tr("Add a description…", "配一句说明…")}
+        ariaLabel={tr("Link description", "链接说明")}
         onFocus={() => st().beginEdit()}
         onBlur={() => st().endEdit()}
         onCommit={(value) =>
@@ -675,16 +676,16 @@ function ImageCardView({ card, columnId }: { card: ImageCard; columnId?: string 
         onClick={() => {
           if (!card.asset || failed) choose();
         }}
-        title={card.asset ? card.caption || "图片 · 按住即可拖动卡片 · 右键可添加说明" : "点击选择图片"}
+        title={card.asset ? card.caption || tr("Drag to move. Right-click to add a caption.", "图片 · 按住即可拖动卡片 · 右键可添加说明") : tr("Click to choose an image", "点击选择图片")}
       >
         {src && !failed ? (
-          <img src={src} alt={card.caption || "图片"} draggable={false} onError={() => setFailed(true)} />
+          <img src={src} alt={card.caption || tr("Image", "图片")} draggable={false} onError={() => setFailed(true)} />
         ) : (
           <div className="image-empty">
             <span className="image-empty-icon">
               <ImageIcon size={26} strokeWidth={1.6} />
             </span>
-            <span>{failed ? "图片找不到，点击重新选择" : "点击选择一张图片"}</span>
+            <span>{failed ? tr("Image missing. Click to replace it.", "图片找不到，点击重新选择") : tr("Choose an image", "点击选择一张图片")}</span>
           </div>
         )}
       </div>
@@ -693,8 +694,8 @@ function ImageCardView({ card, columnId }: { card: ImageCard; columnId?: string 
           ref={captionRef}
           className="card-body image-caption"
           value={card.caption}
-          placeholder="写一句图片说明…"
-          ariaLabel="图片说明"
+          placeholder={tr("Add a caption…", "写一句图片说明…")}
+          ariaLabel={tr("Image caption", "图片说明")}
           onFocus={() => st().beginEdit()}
           onBlur={() => {
             st().endEdit();

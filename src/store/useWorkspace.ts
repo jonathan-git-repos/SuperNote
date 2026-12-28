@@ -1,3 +1,4 @@
+import { tr, isChinese, applyLanguage, type Language } from "../lib/i18n";
 import { create } from "zustand";
 import type {
   BoardDoc,
@@ -83,6 +84,8 @@ interface StoreState {
   selectedConnectorIds: string[];
   /** When false (default), left-dragging blank canvas draws a box selection; when true, left-dragging pans. */
   panMode: boolean;
+  language: Language;
+  setLanguage: (language: Language) => Promise<void>;
   theme: ThemeMode;
   canvasBackground: "solid" | "dots";
   setCanvasBackground: (value: "solid" | "dots") => void;
@@ -206,7 +209,7 @@ interface StoreState {
 }
 
 function bridge(): MilaBridge {
-  if (!window.mila) throw new Error("Mila 桌面桥接不可用，请通过 Electron 启动应用。");
+  if (!window.mila) throw new Error(tr("Start SuperNote in Electron to access desktop features.", "Mila 桌面桥接不可用，请通过 Electron 启动应用。"));
   return window.mila;
 }
 
@@ -250,9 +253,9 @@ async function flushSaveQueue(): Promise<void> {
         needsAnotherSave = true;
       }
     } catch (error) {
-      console.error("[Mila] 保存失败", error);
+      console.error(tr("[SuperNote] Save failed", "[Mila] 保存失败"), error);
       useWorkspace.setState({ saveStatus: "error" });
-      useWorkspace.getState().showToast("保存失败，请检查磁盘空间或文件权限");
+      useWorkspace.getState().showToast(tr("Could not save. Check disk space and folder permissions.", "保存失败，请检查磁盘空间或文件权限"));
       return;
     }
   } while (needsAnotherSave);
@@ -270,7 +273,7 @@ export function createToolCard(type: ToolCardType, asset = ""): { card: Card; fo
     case "link":
       return { card: createLink("", "", "", "white"), focusField: "url" };
     case "folder":
-      return { card: createFolder("新建文件夹", undefined, "white"), focusField: null };
+      return { card: createFolder(tr("New folder", "新建文件夹"), undefined, "white"), focusField: null };
     case "doc":
       return { card: createDoc("", "", "white"), focusField: "title" };
     case "image":
@@ -284,8 +287,8 @@ async function buildToolCard(type: ToolCardType, presetAsset?: string) {
     const picked = await bridge().assets.pickImage();
     return picked ? createToolCard(type, picked.asset) : null;
   } catch (error) {
-    console.error("[Mila] 选择图片失败", error);
-    useWorkspace.getState().showToast("选择图片失败");
+    console.error(tr("[SuperNote] Image selection failed", "[Mila] 选择图片失败"), error);
+    useWorkspace.getState().showToast(tr("Could not select the image", "选择图片失败"));
     return null;
   }
 }
@@ -357,6 +360,16 @@ export const useWorkspace = create<StoreState>((set, get) => ({
   selectedCardIds: [],
   selectedColumnIds: [], selectedConnectorIds: [],
   panMode: false,
+  language: isChinese() ? "zh-CN" : "en",
+  setLanguage: async (language) => {
+    try {
+      await window.mila?.setLanguage?.(language);
+      applyLanguage(language);
+      set({ language, toast: null });
+    } catch {
+      get().showToast(tr("Could not save the language preference.", "无法保存语言设置。"));
+    }
+  },
   theme: readInitialTheme(),
   canvasBackground: (() => {
     try { return window.localStorage?.getItem("supernote:background") === "solid" ? "solid" : "dots"; }
@@ -365,7 +378,7 @@ export const useWorkspace = create<StoreState>((set, get) => ({
   setCanvasBackground: (canvasBackground) => {
     set({ canvasBackground });
     try { window.localStorage?.setItem("supernote:background", canvasBackground); }
-    catch { get().showToast("当前已切换背景，无法保存偏好设置"); }
+    catch { get().showToast(tr("Background changed but the preference could not be saved", "当前已切换背景，无法保存偏好设置")); }
   },
   saveStatus: "saved",
   editBase: null,
@@ -388,7 +401,7 @@ export const useWorkspace = create<StoreState>((set, get) => ({
       let doc: BoardDoc | null = null;
       if (index.boardOrder.length === 0) {
         // First launch: go straight into a clean, empty canvas with the left toolbar.
-        const built = buildBlankBoard("未命名画板");
+        const built = buildBlankBoard(tr("Untitled board", "未命名画板"));
         const created = await api.boards.create({ title: built.title, color: built.color, root: built.root });
         index = created.index;
         doc = normalizeBoardDoc(created.doc);
@@ -422,7 +435,7 @@ export const useWorkspace = create<StoreState>((set, get) => ({
         openDocId: null,
       });
     } catch (error) {
-      console.error("[Mila] 初始化失败", error);
+      console.error(tr("[SuperNote] Startup failed", "[Mila] 初始化失败"), error);
       set({ ready: true, bootError: error instanceof Error ? error.message : String(error) });
     }
   },
@@ -439,7 +452,7 @@ export const useWorkspace = create<StoreState>((set, get) => ({
       // Make sure anything pending from a previously open board is saved first.
       if (get().doc) await get().flushSave();
       const currentIndex = get().index;
-      const built = buildBlankBoard("未命名画板");
+      const built = buildBlankBoard(tr("Untitled board", "未命名画板"));
       if (currentIndex) built.root.title = uniqueTitle(built.root.title, currentIndex);
       const res = await api.boards.create({ title: built.root.title, color: built.color, root: built.root });
       const doc = normalizeBoardDoc(res.doc);
@@ -459,11 +472,11 @@ export const useWorkspace = create<StoreState>((set, get) => ({
         focusRequest: null,
         openDocId: null,
       });
-      get().showToast("已新建空白画板");
+      get().showToast(tr("Blank board created", "已新建空白画板"));
       return doc.id;
     } catch (error) {
-      console.error("[Mila] 创建画板失败", error);
-      get().showToast("创建画板失败，请稍后重试");
+      console.error(tr("[SuperNote] Board creation failed", "[Mila] 创建画板失败"), error);
+      get().showToast(tr("Could not create the board. Please try again.", "创建画板失败，请稍后重试"));
       return null;
     }
   },
@@ -490,8 +503,8 @@ export const useWorkspace = create<StoreState>((set, get) => ({
         openDocId: null,
       });
     } catch (error) {
-      console.error("[Mila] 打开画板失败", error);
-      get().showToast("打开画板失败，文件可能已损坏");
+      console.error(tr("[SuperNote] Open failed", "[Mila] 打开画板失败"), error);
+      get().showToast(tr("Could not open the board. The file may be damaged.", "打开画板失败，文件可能已损坏"));
     }
   },
 
@@ -536,15 +549,15 @@ export const useWorkspace = create<StoreState>((set, get) => ({
       } else {
         set({ index: res.index });
       }
-      get().showToast("画板已移到工作区的 trash 文件夹");
+      get().showToast(tr("Board moved to the workspace trash folder", "画板已移到工作区的 trash 文件夹"));
     } catch (error) {
-      console.error("[Mila] 删除画板失败", error);
-      get().showToast("删除画板失败");
+      console.error(tr("[SuperNote] Delete failed", "[Mila] 删除画板失败"), error);
+      get().showToast(tr("Could not delete the board", "删除画板失败"));
     }
   },
 
   renameBoard: async (id, title) => {
-    const clean = title.trim() || "未命名画板";
+    const clean = title.trim() || tr("Untitled board", "未命名画板");
     const state = get();
     if (state.doc?.id === id) {
       get().applyChange((board) => {
@@ -559,10 +572,10 @@ export const useWorkspace = create<StoreState>((set, get) => ({
       doc.title = clean;
       const res = await api.boards.save({ id, doc });
       set({ index: res.index });
-      get().showToast(`已重命名为「${clean}」`);
+      get().showToast((isChinese() ? `已重命名为「${clean}」` : `Renamed to “${clean}”`));
     } catch (error) {
-      console.error("[Mila] 重命名画板失败", error);
-      get().showToast("重命名失败");
+      console.error(tr("[SuperNote] Rename failed", "[Mila] 重命名画板失败"), error);
+      get().showToast(tr("Could not rename the board", "重命名失败"));
     }
   },
 
@@ -571,7 +584,7 @@ export const useWorkspace = create<StoreState>((set, get) => ({
       const res = await bridge().workspace.rename(name);
       set({ index: res.index });
     } catch {
-      get().showToast("重命名工作区失败");
+      get().showToast(tr("Could not rename the workspace", "重命名工作区失败"));
     }
   },
 
@@ -723,7 +736,7 @@ export const useWorkspace = create<StoreState>((set, get) => ({
   toggleTheme: () => {
     const next: ThemeMode = get().theme === "dark" ? "light" : "dark";
     get().setTheme(next, true);
-    get().showToast(next === "dark" ? "已切换为暗色模式" : "已切换为亮色模式");
+    get().showToast(next === "dark" ? tr("Dark mode on", "已切换为暗色模式") : tr("Light mode on", "已切换为亮色模式"));
   },
 
   clearSelection: () => {
@@ -833,7 +846,7 @@ export const useWorkspace = create<StoreState>((set, get) => ({
     ),
 
   renameCurrentBoard: (title) => {
-    const clean = title.trim() || "未命名画板";
+    const clean = title.trim() || tr("Untitled board", "未命名画板");
     get().applyChange((board) => {
       board.title = clean;
     });
@@ -888,8 +901,8 @@ export const useWorkspace = create<StoreState>((set, get) => ({
     });
     set({ selection: { kind: "card", id: card.id } });
     if (focusField) state.requestFocus(card.id, focusField);
-    if (type === "folder") state.showToast("已新建文件夹 · 点击名字可重命名，双击图标进入");
-    if (type === "doc") state.showToast("已新建笔记 · 双击卡片打开笔记页面（Markdown / 图片 / 公式）");
+    if (type === "folder") state.showToast(tr("Folder created. Click the name to rename it or double-click the icon to open it.", "已新建文件夹 · 点击名字可重命名，双击图标进入"));
+    if (type === "doc") state.showToast(tr("Note created. Double-click to open the Markdown editor.", "已新建笔记 · 双击卡片打开笔记页面（Markdown / 图片 / 公式）"));
   },
 
   addFreeCardAt: async (type, worldX, worldY, presetAsset) => {
@@ -904,8 +917,8 @@ export const useWorkspace = create<StoreState>((set, get) => ({
     });
     set({ selection: { kind: "card", id: card.id } });
     if (focusField) state.requestFocus(card.id, focusField);
-    if (type === "folder") state.showToast("已新建文件夹 · 点击名字可重命名，双击图标进入");
-    if (type === "doc") state.showToast("已新建笔记 · 双击卡片打开笔记页面（Markdown / 图片 / 公式）");
+    if (type === "folder") state.showToast(tr("Folder created. Click the name to rename it or double-click the icon to open it.", "已新建文件夹 · 点击名字可重命名，双击图标进入"));
+    if (type === "doc") state.showToast(tr("Note created. Double-click to open the Markdown editor.", "已新建笔记 · 双击卡片打开笔记页面（Markdown / 图片 / 公式）"));
   },
 
   addCardToColumn: async (columnId, type, index, presetAsset) => {
@@ -924,8 +937,8 @@ export const useWorkspace = create<StoreState>((set, get) => ({
     });
     set({ selection: { kind: "card", id: card.id, columnId } });
     if (focusField) state.requestFocus(card.id, focusField);
-    if (type === "folder") state.showToast("已新建文件夹 · 点击名字可重命名，双击图标进入");
-    if (type === "doc") state.showToast("已新建笔记 · 双击卡片打开笔记页面（Markdown / 图片 / 公式）");
+    if (type === "folder") state.showToast(tr("Folder created. Click the name to rename it or double-click the icon to open it.", "已新建文件夹 · 点击名字可重命名，双击图标进入"));
+    if (type === "doc") state.showToast(tr("Note created. Double-click to open the Markdown editor.", "已新建笔记 · 双击卡片打开笔记页面（Markdown / 图片 / 公式）"));
   },
 
   addColumnAt: (worldX, worldY, positioned) => {
@@ -937,7 +950,7 @@ export const useWorkspace = create<StoreState>((set, get) => ({
       { id: "new-column", x: round(worldX - 28), y: round(worldY - 20), width: COLUMN_WIDTH },
       board.columns.map((c) => ({ id: c.id, x: c.x, y: c.y, width: COLUMN_WIDTH })),
     );
-    const column = createColumn("新分组", [], "plain", {
+    const column = createColumn(tr("New group", "新分组"), [], "plain", {
       x: snap.x,
       y: snap.y,
       width: COLUMN_WIDTH,
@@ -954,7 +967,7 @@ export const useWorkspace = create<StoreState>((set, get) => ({
     const board = currentBoard(state.doc.root, state.pathIds);
     const maxRight = board.columns.length > 0 ? Math.max(...board.columns.map((c) => c.x + COLUMN_WIDTH)) + 18 : 0;
     const top = board.columns.length > 0 ? topColumnY(board) : 0;
-    const column = createColumn("新分组", [], "plain", { x: maxRight, y: top, width: COLUMN_WIDTH });
+    const column = createColumn(tr("New group", "新分组"), [], "plain", { x: maxRight, y: top, width: COLUMN_WIDTH });
     state.applyChange((current) => {
       current.columns.push(column);
     });
@@ -1054,7 +1067,7 @@ export const useWorkspace = create<StoreState>((set, get) => ({
         if (colSet.has(col.id)) col.tone = tone;
       }
     });
-    if (changed) state.showToast(`已更新 ${cardSet.size + colSet.size} 项配色`);
+    if (changed) state.showToast((isChinese() ? `已更新 ${cardSet.size + colSet.size} 项配色` : `Colors updated: ${cardSet.size + colSet.size}`));
   },
 
   captureSelection: (center) => {
@@ -1121,7 +1134,7 @@ export const useWorkspace = create<StoreState>((set, get) => ({
     const snapshot = state.captureSelection();
     if (!snapshot) return;
     state.pasteSelection(snapshot, 28, 28);
-    state.showToast("已复制所选对象");
+    state.showToast(tr("Selection copied", "已复制所选对象"));
   },
 
   moveCardTo: (cardId, target) => {
@@ -1364,13 +1377,13 @@ export const useWorkspace = create<StoreState>((set, get) => ({
         }
       });
       set({ selection: null, selectedCardIds: [], selectedColumnIds: [], selectedConnectorIds: [], editBase: null });
-      state.showToast(`已删除 ${totalBatch} 个项目 · Ctrl+Z 撤销`);
+      state.showToast((isChinese() ? `已删除 ${totalBatch} 个项目 · Ctrl+Z 撤销` : `Deleted ${totalBatch} items · Ctrl+Z to undo`));
       return;
     }
     if (!state.selection) return;
     const selection = state.selection;
     const board = currentBoard(state.doc.root, state.pathIds);
-    let message = "已删除";
+    let message = tr("Deleted", "已删除");
     let removed = false;
 
     if (selection.kind === "card") {
@@ -1395,7 +1408,7 @@ export const useWorkspace = create<StoreState>((set, get) => ({
         }
       });
       removed = true;
-      message = isFolder ? "已删除文件夹画板及其中内容 · Ctrl+Z 撤销" : "已删除卡片 · Ctrl+Z 撤销";
+      message = isFolder ? tr("Folder and contents deleted · Ctrl+Z to undo", "已删除文件夹画板及其中内容 · Ctrl+Z 撤销") : tr("Card deleted · Ctrl+Z to undo", "已删除卡片 · Ctrl+Z 撤销");
     } else if (selection.kind === "column") {
       const col = board.columns.find((c) => c.id === selection.id);
       if (!col) {
@@ -1403,7 +1416,7 @@ export const useWorkspace = create<StoreState>((set, get) => ({
         return;
       }
       const removedCardIds = new Set<string>([col.id, ...col.cards.map((c) => c.id)]);
-      message = col.cards.length > 0 ? `已删除分组及其中 ${col.cards.length} 张卡片 · Ctrl+Z 撤销` : "已删除分组 · Ctrl+Z 撤销";
+      message = col.cards.length > 0 ? (isChinese() ? `已删除分组及其中 ${col.cards.length} 张卡片 · Ctrl+Z 撤销` : `Group deleted with ${col.cards.length} cards · Ctrl+Z to undo`) : tr("Group deleted · Ctrl+Z to undo", "已删除分组 · Ctrl+Z 撤销");
       state.applyChange((current) => {
         current.columns = current.columns.filter((c) => c.id !== selection.id);
         if (current.connectors && current.connectors.length > 0) {
@@ -1423,7 +1436,7 @@ export const useWorkspace = create<StoreState>((set, get) => ({
         current.connectors = (current.connectors ?? []).filter((c) => c.id !== selection.id);
       });
       removed = true;
-      message = "已删除连线 · Ctrl+Z 撤销";
+      message = tr("Connector deleted · Ctrl+Z to undo", "已删除连线 · Ctrl+Z 撤销");
     }
     set({ selection: null, selectedCardIds: [], selectedColumnIds: [], selectedConnectorIds: [], editBase: null });
     if (removed) state.showToast(message);
@@ -1454,7 +1467,7 @@ export const useWorkspace = create<StoreState>((set, get) => ({
       });
       set({ selection: { kind: "card", id: copy.id } });
     }
-    state.showToast(copy.type === "folder" ? "已复制文件夹画板" : "已复制卡片");
+    state.showToast(copy.type === "folder" ? tr("Folder duplicated", "已复制文件夹画板") : tr("Card duplicated", "已复制卡片"));
   },
 
   chooseImageForCard: async (cardId, _columnId) => {
@@ -1467,8 +1480,8 @@ export const useWorkspace = create<StoreState>((set, get) => ({
         if (card.type === "image" || card.type === "link") card.asset = picked.asset;
       });
     } catch (error) {
-      console.error("[Mila] 选择图片失败", error);
-      state.showToast("选择图片失败");
+      console.error(tr("[SuperNote] Image selection failed", "[Mila] 选择图片失败"), error);
+      state.showToast(tr("Could not select the image", "选择图片失败"));
     }
   },
 

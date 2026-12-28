@@ -1,3 +1,4 @@
+import { tr, isChinese } from "./i18n";
 import MarkdownIt from "markdown-it";
 import type { Env, MarkdownIt as MarkdownItInstance, RendererRule, StateInline, Token } from "markdown-it";
 import katex from "katex";
@@ -193,7 +194,7 @@ function createMarkdown(): MarkdownItInstance {
       const assets = (env as DocEnv | undefined)?.assets;
       const value = assets ? assets[asset] : undefined;
       if (typeof value === "string") token.attrSet("src", value);
-      else token.attrSet("src", placeholderDataUrl(value === null ? `图片找不到：${asset}` : "正在载入图片…"));
+      else token.attrSet("src", placeholderDataUrl(value === null ? (isChinese() ? `图片找不到：${asset}` : `Image not found: ${asset}`) : tr("Loading image…", "正在载入图片…")));
       token.attrSet("data-asset", asset);
     }
     token.attrSet("loading", "lazy");

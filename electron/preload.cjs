@@ -1,6 +1,8 @@
 const { contextBridge, ipcRenderer, webUtils } = require("electron");
 
 contextBridge.exposeInMainWorld("mila", {
+  language: ipcRenderer.sendSync("app:language"),
+  setLanguage: (value) => ipcRenderer.invoke("app:setLanguage", value),
   workspace: {
     load: () => ipcRenderer.invoke("workspace:load"),
     rename: (name) => ipcRenderer.invoke("workspace:rename", name),

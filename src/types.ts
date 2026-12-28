@@ -1,3 +1,4 @@
+import { tr } from "./lib/i18n";
 export type ThemeMode = "light" | "dark";
 export type CardColor = "white" | "butter" | "peach" | "rose" | "sage" | "sky" | "lilac";
 export type ColumnTone = "plain" | "sand" | "peach" | "rose" | "sage" | "sky" | "lilac";
@@ -9,23 +10,23 @@ export interface ColorOption<T extends string> {
 }
 
 export const CARD_COLORS: ColorOption<CardColor>[] = [
-  { id: "white", label: "纯白", swatch: "#ffffff" },
-  { id: "butter", label: "奶油黄", swatch: "#ffecb0" },
-  { id: "peach", label: "蜜桃", swatch: "#ffd4bb" },
-  { id: "rose", label: "玫瑰", swatch: "#f9cbd5" },
-  { id: "sage", label: "鼠尾草", swatch: "#cfe6c8" },
-  { id: "sky", label: "天空蓝", swatch: "#c9e2f7" },
-  { id: "lilac", label: "丁香紫", swatch: "#e0d2f6" },
+  { id: "white", get label() { return tr("White", "纯白"); }, swatch: "#ffffff" },
+  { id: "butter", get label() { return tr("Butter", "奶油黄"); }, swatch: "#ffecb0" },
+  { id: "peach", get label() { return tr("Peach", "蜜桃"); }, swatch: "#ffd4bb" },
+  { id: "rose", get label() { return tr("Rose", "玫瑰"); }, swatch: "#f9cbd5" },
+  { id: "sage", get label() { return tr("Sage", "鼠尾草"); }, swatch: "#cfe6c8" },
+  { id: "sky", get label() { return tr("Sky", "天空蓝"); }, swatch: "#c9e2f7" },
+  { id: "lilac", get label() { return tr("Lilac", "丁香紫"); }, swatch: "#e0d2f6" },
 ];
 
 export const COLUMN_TONES: ColorOption<ColumnTone>[] = [
-  { id: "plain", label: "无色调", swatch: "#f4f1ea" },
-  { id: "sand", label: "沙色", swatch: "#eee4d1" },
-  { id: "peach", label: "蜜桃", swatch: "#fbdfcd" },
-  { id: "rose", label: "玫瑰", swatch: "#fad8df" },
-  { id: "sage", label: "鼠尾草", swatch: "#d9ead3" },
-  { id: "sky", label: "天空蓝", swatch: "#d5e7f6" },
-  { id: "lilac", label: "丁香紫", swatch: "#e7ddf6" },
+  { id: "plain", get label() { return tr("Plain", "无色调"); }, swatch: "#f4f1ea" },
+  { id: "sand", get label() { return tr("Sand", "沙色"); }, swatch: "#eee4d1" },
+  { id: "peach", get label() { return tr("Peach", "蜜桃"); }, swatch: "#fbdfcd" },
+  { id: "rose", get label() { return tr("Rose", "玫瑰"); }, swatch: "#fad8df" },
+  { id: "sage", get label() { return tr("Sage", "鼠尾草"); }, swatch: "#d9ead3" },
+  { id: "sky", get label() { return tr("Sky", "天空蓝"); }, swatch: "#d5e7f6" },
+  { id: "lilac", get label() { return tr("Lilac", "丁香紫"); }, swatch: "#e7ddf6" },
 ];
 
 export type CardType = "note" | "todo" | "link" | "image" | "folder" | "doc" | "calendar";
@@ -158,27 +159,27 @@ export const DEFAULT_CONNECTOR_WIDTH = 1.4;
 export const DEFAULT_CONNECTOR_STYLE: ConnectorLineStyle = "dashed";
 
 export const CONNECTOR_COLOR_OPTIONS: ColorOption<string>[] = [
-  { id: "default", label: "石板灰", swatch: DEFAULT_CONNECTOR_COLOR },
-  { id: "#1f242b", label: "墨黑", swatch: "#1f242b" },
-  { id: "#2563eb", label: "钴蓝", swatch: "#2563eb" },
-  { id: "#16a34a", label: "翠绿", swatch: "#16a34a" },
-  { id: "#d97706", label: "琥珀", swatch: "#d97706" },
-  { id: "#ea580c", label: "橘橙", swatch: "#ea580c" },
-  { id: "#e11d48", label: "绯红", swatch: "#e11d48" },
-  { id: "#7c3aed", label: "鸢尾紫", swatch: "#7c3aed" },
+  { id: "default", get label() { return tr("Slate", "石板灰"); }, swatch: DEFAULT_CONNECTOR_COLOR },
+  { id: "#1f242b", get label() { return tr("Black", "墨黑"); }, swatch: "#1f242b" },
+  { id: "#2563eb", get label() { return tr("Cobalt", "钴蓝"); }, swatch: "#2563eb" },
+  { id: "#16a34a", get label() { return tr("Emerald", "翠绿"); }, swatch: "#16a34a" },
+  { id: "#d97706", get label() { return tr("Amber", "琥珀"); }, swatch: "#d97706" },
+  { id: "#ea580c", get label() { return tr("Orange", "橘橙"); }, swatch: "#ea580c" },
+  { id: "#e11d48", get label() { return tr("Crimson", "绯红"); }, swatch: "#e11d48" },
+  { id: "#7c3aed", get label() { return tr("Violet", "鸢尾紫"); }, swatch: "#7c3aed" },
 ];
 
 export const CONNECTOR_WIDTH_OPTIONS: Array<{ value: number; label: string }> = [
-  { value: 1.4, label: "细" },
-  { value: 1.8, label: "标准" },
-  { value: 3, label: "粗" },
-  { value: 4.5, label: "特粗" },
+  { value: 1.4, get label() { return tr("Thin", "细"); } },
+  { value: 1.8, get label() { return tr("Regular", "标准"); } },
+  { value: 3, get label() { return tr("Thick", "粗"); } },
+  { value: 4.5, get label() { return tr("Heavy", "特粗"); } },
 ];
 
 export const CONNECTOR_STYLE_OPTIONS: Array<{ id: ConnectorLineStyle; label: string }> = [
-  { id: "solid", label: "实线" },
-  { id: "dashed", label: "虚线" },
-  { id: "dotted", label: "点线" },
+  { id: "solid", get label() { return tr("Solid", "实线"); } },
+  { id: "dashed", get label() { return tr("Dashed", "虚线"); } },
+  { id: "dotted", get label() { return tr("Dotted", "点线"); } },
 ];
 
 export interface BoardNode {
@@ -241,6 +242,8 @@ export interface AssetPickResult {
 }
 
 export interface MilaBridge {
+  language?: import("./lib/i18n").Language;
+  setLanguage?: (language: import("./lib/i18n").Language) => Promise<void>;
   workspace: {
     load: () => Promise<WorkspacePayload>;
     rename: (name: string) => Promise<{ index: WorkspaceIndex }>;

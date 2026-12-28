@@ -220,8 +220,10 @@ html[data-theme="dark"] :is(.card-calendar, .day-editor) {
   overflow-wrap: anywhere;
 }
 
+:lang(zh-CN) .plan-rich { --plan-placeholder: "写下当天的工作安排…"; }
+
 .plan-rich .ProseMirror > p:only-child:has(> br:only-child)::before {
-  content: "写下当天的工作安排…";
+  content: var(--plan-placeholder, "Plan your day…");
   color: var(--muted);
   position: absolute;
   pointer-events: none;

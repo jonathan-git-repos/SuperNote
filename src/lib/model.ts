@@ -1,3 +1,4 @@
+import { tr, isChinese } from "./i18n";
 import { nanoid } from "nanoid";
 import type {
   BoardDoc,
@@ -39,7 +40,7 @@ export function noteText(card: NoteCard): string {
 }
 
 export function createCalendar(): CalendarCard {
-  return { id: uid("calendar"), type: "calendar", title: "工作日历", color: "white", plans: {} };
+  return { id: uid("calendar"), type: "calendar", title: tr("Work calendar", "工作日历"), color: "white", plans: {} };
 }
 
 export function createTodo(
@@ -77,11 +78,11 @@ export function createDoc(title = "", markdown = "", color: CardColor = "white")
   return { id: uid("doc"), type: "doc", color, title, markdown };
 }
 
-export function createBoardNode(title = "未命名画板", color: CardColor = "sky"): BoardNode {
+export function createBoardNode(title = tr("Untitled board", "未命名画板"), color: CardColor = "sky"): BoardNode {
   return { id: uid("root"), title, color, columns: [], freeCards: [] };
 }
 
-export function createFolder(title = "新建文件夹", board?: BoardNode, color: CardColor = "white"): FolderCard {
+export function createFolder(title = tr("New folder", "新建文件夹"), board?: BoardNode, color: CardColor = "white"): FolderCard {
   return {
     id: uid("folder"),
     type: "folder",
@@ -92,7 +93,7 @@ export function createFolder(title = "新建文件夹", board?: BoardNode, color
 }
 
 export function createColumn(
-  title = "新分组",
+  title = tr("New group", "新分组"),
   cards: Card[] = [],
   tone: ColumnTone = "plain",
   pos?: { x?: number; y?: number; width?: number },
@@ -166,15 +167,15 @@ export function countDirectCards(board: BoardNode): number {
 }
 
 export function formatBoardStats(board: BoardNode): string {
-  if (board.columns.length > 0) return `${board.columns.length} 个分组 · ${countDirectCards(board)} 张卡片`;
-  if (board.freeCards.length > 0) return `${board.freeCards.length} 张卡片 · 自由画布`;
-  return "空白画布";
+  if (board.columns.length > 0) return (isChinese() ? `${board.columns.length} 个分组 · ${countDirectCards(board)} 张卡片` : `Groups: ${board.columns.length} · Cards: ${countDirectCards(board)}`);
+  if (board.freeCards.length > 0) return (isChinese() ? `${board.freeCards.length} 张卡片 · 自由画布` : `Cards: ${board.freeCards.length} · Free canvas`);
+  return tr("Empty canvas", "空白画布");
 }
 
 export function formatSummary(summary: BoardSummary): string {
-  if (summary.columns > 0) return `${summary.columns} 个分组 · ${summary.cards} 张卡片`;
-  if (summary.cards > 0) return `${summary.cards} 张卡片 · 自由画布`;
-  return "空白画布";
+  if (summary.columns > 0) return (isChinese() ? `${summary.columns} 个分组 · ${summary.cards} 张卡片` : `Groups: ${summary.columns} · Cards: ${summary.cards}`);
+  if (summary.cards > 0) return (isChinese() ? `${summary.cards} 张卡片 · 自由画布` : `Cards: ${summary.cards} · Free canvas`);
+  return tr("Empty canvas", "空白画布");
 }
 
 export function formatRelativeTime(timestamp: number, now = Date.now()): string {
@@ -182,10 +183,10 @@ export function formatRelativeTime(timestamp: number, now = Date.now()): string 
   const minute = 60_000;
   const hour = 60 * minute;
   const day = 24 * hour;
-  if (diff < minute) return "刚刚";
-  if (diff < hour) return `${Math.floor(diff / minute)} 分钟前`;
-  if (diff < day) return `${Math.floor(diff / hour)} 小时前`;
-  if (diff < 7 * day) return `${Math.floor(diff / day)} 天前`;
+  if (diff < minute) return tr("Just now", "刚刚");
+  if (diff < hour) return (isChinese() ? `${Math.floor(diff / minute)} 分钟前` : `${Math.floor(diff / minute)} min ago`);
+  if (diff < day) return (isChinese() ? `${Math.floor(diff / hour)} 小时前` : `${Math.floor(diff / hour)} hr ago`);
+  if (diff < 7 * day) return (isChinese() ? `${Math.floor(diff / day)} 天前` : `${Math.floor(diff / day)} d ago`);
   const d = new Date(timestamp);
   return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`;
 }
@@ -362,7 +363,7 @@ function normalizeCardInPlace(card: Card): void {
     }
     for (const free of card.board.freeCards) normalizeCardInPlace(free.card);
   } else if (card.type === "calendar") {
-    if (typeof card.title !== "string") card.title = "工作日历";
+    if (typeof card.title !== "string") card.title = tr("Work calendar", "工作日历");
     card.plans = Object.fromEntries(
       Object.entries(card.plans ?? {}).filter(([key, text]) => /^\d{4}-\d{2}-\d{2}$/.test(key) && typeof text === "string"),
     );

@@ -29,7 +29,6 @@ const crypto = require("node:crypto");
 const FORBIDDEN_DIR = new Set(["assets", "trash", "boards", "workspace.json", "board.json", "node_modules", ".mila"]);
 const FORBIDDEN_TOP = new Set([...FORBIDDEN_DIR, "workspace"]);
 const FORBIDDEN_WIN = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
-const DEFAULT_INDEX_NAME = "我的工作空间";
 const DEFAULT_BOARD_TITLE = "未命名画板";
 const DEFAULT_FOLDER_TITLE = "新建文件夹";
 const DEFAULT_DOC_TITLE = "未命名笔记";
@@ -38,7 +37,8 @@ function randomId(prefix, bytes = 5) {
   return `${prefix}_${crypto.randomBytes(bytes).toString("hex")}`;
 }
 
-function createStorage(workspaceDir) {
+function createStorage(workspaceDir, tr = (en) => en) {
+  const workspaceName = () => tr("My workspace", "我的工作空间");
   const root = path.resolve(workspaceDir);
   const assetsDir = path.join(root, "assets");
   const trashDir = path.join(root, "trash");
@@ -287,7 +287,7 @@ function createStorage(workspaceDir) {
 
   function defaultIndex() {
     const now = Date.now();
-    return { version: 1, name: DEFAULT_INDEX_NAME, boardOrder: [], recent: [], summaries: {}, createdAt: now, updatedAt: now };
+    return { version: 1, name: workspaceName(), boardOrder: [], recent: [], summaries: {}, createdAt: now, updatedAt: now };
   }
 
   function readIndexFile() {
@@ -629,7 +629,7 @@ function createStorage(workspaceDir) {
     try {
       for (const file of files) {
         const doc = readJson(path.join(legacyDir, file), null);
-        if (!doc || !doc.root || typeof doc.root !== "object") throw new Error(`旧画板文件无法读取：boards/${file}`);
+        if (!doc || !doc.root || typeof doc.root !== "object") throw new Error(tr("Could not read legacy board: ", "旧画板文件无法读取：") + `boards/${file}`);
         const title = doc.root.title || doc.title || file.replace(/\.json$/i, "");
         const dirName = uniqueDirName(root, safeBoardBase(title, true), null);
         const dirPath = path.join(root, dirName);
@@ -679,7 +679,7 @@ function createStorage(workspaceDir) {
   function renameWorkspace(name) {
     ensure();
     const index = readIndexFile();
-    index.name = String(name || "").trim().slice(0, 60) || DEFAULT_INDEX_NAME;
+    index.name = String(name || "").trim().slice(0, 60) || workspaceName();
     writeIndex(index);
     return { index };
   }
@@ -691,7 +691,7 @@ function createStorage(workspaceDir) {
     const now = Date.now();
     const rootBoard = payload.root ? structuredClone(payload.root) : null;
     if (!rootBoard || typeof rootBoard !== "object") {
-      throw new Error("无效的画板数据");
+      throw new Error(tr("Invalid board data", "无效的画板数据"));
     }
     if (!rootBoard.id) rootBoard.id = `root_${id}`;
     rootBoard.title = payload.title || rootBoard.title || DEFAULT_BOARD_TITLE;
@@ -723,9 +723,9 @@ function createStorage(workspaceDir) {
   function loadBoard(id) {
     const safe = safeId(id);
     const found = findBoard(safe);
-    if (!found.dir) throw new Error("画板文件不存在");
+    if (!found.dir) throw new Error(tr("Board file not found", "画板文件不存在"));
     const doc = readJson(path.join(found.dir, "board.json"), null);
-    if (!doc || !doc.root) throw new Error("画板文件损坏");
+    if (!doc || !doc.root) throw new Error(tr("Damaged board file", "画板文件损坏"));
     const previousDoc = structuredClone(doc);
     doc.id = safe;
     doc.views = doc.views || {};
@@ -756,7 +756,7 @@ function createStorage(workspaceDir) {
     migrateLegacy();
     const id = safeId(payload.id);
     const doc = payload.doc;
-    if (!doc || !doc.root) throw new Error("无效的画板数据");
+    if (!doc || !doc.root) throw new Error(tr("Invalid board data", "无效的画板数据"));
     const now = Date.now();
     const index0 = scan(readIndexFile());
     const previous = index0.summaries[id] || null;

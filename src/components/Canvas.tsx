@@ -1,3 +1,4 @@
+import { tr, isChinese } from "../lib/i18n";
 import {
   useCallback,
   useEffect,
@@ -83,12 +84,12 @@ import {
 } from "./Connectors";
 
 const alignActions = [
-  { mode: "align-left", label: "左对齐", icon: AlignStartVertical },
-  { mode: "align-center-x", label: "水平居中", icon: AlignCenterVertical },
-  { mode: "align-right", label: "右对齐", icon: AlignEndVertical },
-  { mode: "align-top", label: "顶部对齐", icon: AlignStartHorizontal },
-  { mode: "align-center-y", label: "垂直居中", icon: AlignCenterHorizontal },
-  { mode: "align-bottom", label: "底部对齐", icon: AlignEndHorizontal },
+  { mode: "align-left", get label() { return tr("Align left", "左对齐"); }, icon: AlignStartVertical },
+  { mode: "align-center-x", get label() { return tr("Center horizontally", "水平居中"); }, icon: AlignCenterVertical },
+  { mode: "align-right", get label() { return tr("Align right", "右对齐"); }, icon: AlignEndVertical },
+  { mode: "align-top", get label() { return tr("Align top", "顶部对齐"); }, icon: AlignStartHorizontal },
+  { mode: "align-center-y", get label() { return tr("Center vertically", "垂直居中"); }, icon: AlignCenterHorizontal },
+  { mode: "align-bottom", get label() { return tr("Align bottom", "底部对齐"); }, icon: AlignEndHorizontal },
 ] as const;
 
 export type ToolSnap = (type: Card["type"] | "column", x: number, y: number, bypass: boolean, preview: boolean) => Point;
@@ -426,17 +427,17 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
             try {
               imported = await api!.assets.importImage(filePath);
             } catch (error) {
-              console.error("[Mila] 导入链接封面图失败", error);
+              console.error(tr("[SuperNote] Link cover import failed", "[Mila] 导入链接封面图失败"), error);
             }
             if (imported) {
               useWorkspace.getState().updateCard(dropLinkId, undefined, (c) => {
                 if (c.type === "link") c.asset = imported!.asset;
               });
-              useWorkspace.getState().showToast("已设置链接图片");
+              useWorkspace.getState().showToast(tr("Link cover updated", "已设置链接图片"));
               return;
             }
           }
-          useWorkspace.getState().showToast("只支持图片文件：png / jpg / gif / webp / svg / bmp / avif");
+          useWorkspace.getState().showToast(tr("Supported images: PNG, JPG, GIF, WebP, SVG, BMP and AVIF", "只支持图片文件：png / jpg / gif / webp / svg / bmp / avif"));
           return;
         }
         let added = 0;
@@ -451,7 +452,7 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
           try {
             imported = await api!.assets.importImage(filePath);
           } catch (error) {
-            console.error("[Mila] 导入图片失败", error);
+            console.error(tr("[SuperNote] Image import failed", "[Mila] 导入图片失败"), error);
           }
           if (!imported) {
             skipped += 1;
@@ -471,13 +472,13 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
         if (added > 0) {
           current.showToast(
             skipped > 0
-              ? `已添加 ${added} 张图片，${skipped} 个文件不是支持的图片`
+              ? (isChinese() ? `已添加 ${added} 张图片，${skipped} 个文件不是支持的图片` : `Images added: ${added} · Unsupported files: ${skipped}`)
               : added === 1
-                ? "已添加图片 · 在图片下方写说明，按住图片即可拖动"
-                : `已添加 ${added} 张图片，已自动错开摆放`,
+                ? tr("Image added. Drag to move it or add a caption below.", "已添加图片 · 在图片下方写说明，按住图片即可拖动")
+                : (isChinese() ? `已添加 ${added} 张图片，已自动错开摆放` : `Added and staggered ${added} images`),
           );
         } else if (skipped > 0) {
-          current.showToast("只支持图片文件：png / jpg / gif / webp / svg / bmp / avif");
+          current.showToast(tr("Supported images: PNG, JPG, GIF, WebP, SVG, BMP and AVIF", "只支持图片文件：png / jpg / gif / webp / svg / bmp / avif"));
         }
       })();
     };
@@ -525,13 +526,13 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
         data.setData(BOARD_CLIPBOARD, token);
         event.preventDefault();
         copiedObjects = { token, snapshot, workspace: state.info?.workspaceDir, origin, pastes: 0 };
-        state.showToast("已复制所选对象");
+        state.showToast(tr("Selection copied", "已复制所选对象"));
         return;
       }
       if (copiedObjects && data.getData(BOARD_CLIPBOARD) === copiedObjects.token) {
         event.preventDefault();
         if (copiedObjects.workspace !== state.info?.workspaceDir) {
-          state.showToast("请在原工作区粘贴");
+          state.showToast(tr("Paste in the original workspace", "请在原工作区粘贴"));
           return;
         }
         const offset = 28 * ++copiedObjects.pastes;
@@ -563,7 +564,7 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
             const dataUrl = await new Promise<string>((resolve, reject) => {
               const reader = new FileReader();
               reader.onload = () => resolve(String(reader.result ?? ""));
-              reader.onerror = () => reject(reader.error ?? new Error("读取图片失败"));
+              reader.onerror = () => reject(reader.error ?? new Error(tr("Could not read the image", "读取图片失败")));
               reader.readAsDataURL(file);
             });
             if (!sameBoard()) break;
@@ -574,14 +575,14 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
               y + added * 28 / cam.zoom, imported.asset);
             added++;
           } catch (error) {
-            console.error("[SuperNote] 粘贴图片失败", error);
+            console.error(tr("[SuperNote] Image paste failed", "[SuperNote] 粘贴图片失败"), error);
             failed++;
           }
         }
         if (!sameBoard()) return;
         useWorkspace.getState().showToast(added
-          ? failed ? `已粘贴 ${added} 张图片，${failed} 张未能导入` : `已粘贴 ${added} 张图片`
-          : "图片粘贴失败，请检查图片格式或大小");
+          ? failed ? (isChinese() ? `已粘贴 ${added} 张图片，${failed} 张未能导入` : `Images pasted: ${added} · Failed: ${failed}`) : (isChinese() ? `已粘贴 ${added} 张图片` : `Images pasted: ${added}`)
+          : tr("Could not paste the image. Check its format and size.", "图片粘贴失败，请检查图片格式或大小"));
       })();
     };
     window.addEventListener("copy", onClipboard);
@@ -960,7 +961,7 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
       cleanup();
       if (!chosen) return; // released away from every connection point: cancel
       const result = useWorkspace.getState().addConnector(endpointId, side, chosen.cardId, chosen.side);
-      if (result === "exists") useWorkspace.getState().showToast("这组完全相同的连线已经存在了 · 可以换个边缘圆点或反向连一条");
+      if (result === "exists") useWorkspace.getState().showToast(tr("An identical connector exists. Try reversing its direction.", "这组完全相同的连线已经存在了 · 可以换个边缘圆点或反向连一条"));
     };
     const onCancel = (): void => cleanup();
     const onKey = (ev: KeyboardEvent): void => {
@@ -1053,7 +1054,7 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
       if (!moved) return;
       if (chosen) {
         const result = useWorkspace.getState().moveConnectorEndpoint(connectorId, end, chosen.cardId, chosen.side);
-        if (result === "exists") useWorkspace.getState().showToast("这组连线已经存在");
+        if (result === "exists") useWorkspace.getState().showToast(tr("This connector already exists", "这组连线已经存在"));
       } else useWorkspace.getState().detachConnectorEnd(connectorId, end,
         (last.x - rect.left - cam.x) / cam.zoom, (last.y - rect.top - cam.y) / cam.zoom);
     };
@@ -1139,14 +1140,14 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
         else cardUpdates.push({ ...pos, x: pos.x - (inset.get(pos.id) ?? 0) });
       }
       const labels: Partial<Record<ArrangeMode, string>> = {
-        row: "已并排等距排列",
-        column: "已并列等距排列",
-        grid: "已按网格整齐排列",
-        "distribute-h": "已水平等距分布",
-        "distribute-v": "已垂直等距分布",
+        row: tr("Arranged in a row", "已并排等距排列"),
+        column: tr("Arranged in a column", "已并列等距排列"),
+        grid: tr("Arranged in a grid", "已按网格整齐排列"),
+        "distribute-h": tr("Distributed horizontally", "已水平等距分布"),
+        "distribute-v": tr("Distributed vertically", "已垂直等距分布"),
       };
-      const label = labels[mode] ?? `已${alignActions.find((a) => a.mode === mode)?.label}`;
-      state.moveBoardItems(cardUpdates, colUpdates, `${label}（${boxes.length} 项）`);
+      const label = labels[mode] ?? (isChinese() ? `已${alignActions.find((a) => a.mode === mode)?.label}` : `${alignActions.find((a) => a.mode === mode)?.label}`);
+      state.moveBoardItems(cardUpdates, colUpdates, (isChinese() ? `${label}（${boxes.length} 项）` : `${label} (${boxes.length})`));
       window.requestAnimationFrame(() => window.dispatchEvent(new Event("mila:layout")));
     },
     [measureFreeBox, measureColumnBox],
@@ -1806,28 +1807,28 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
       )}
 
       {multiCount >= 2 && openDocId === null && (
-        <div className="arrange-bar" role="toolbar" aria-label="布局编排">
-          <span className="arrange-count">已选 {multiCount} 项</span>
+        <div className="arrange-bar" role="toolbar" aria-label={tr("Layout", "布局编排")}>
+          <span className="arrange-count">{multiCount} {tr("selected", "项已选")}</span>
           <span className="arrange-sep" />
-          <button type="button" className="arrange-btn" title="横向并排、顶部齐平并等间距排列" onClick={() => applyArrange("row")}>
+          <button type="button" className="arrange-btn" title={tr("Align tops and space evenly in a row", "横向并排、顶部齐平并等间距排列")} onClick={() => applyArrange("row")}>
             <Columns2 size={14} />
-            <span>并排等距</span>
+            <span>{tr("Row", "并排等距")}</span>
           </button>
-          <button type="button" className="arrange-btn" title="纵向并列、左侧齐平并等间距排列" onClick={() => applyArrange("column")}>
+          <button type="button" className="arrange-btn" title={tr("Align left edges and space evenly in a column", "纵向并列、左侧齐平并等间距排列")} onClick={() => applyArrange("column")}>
             <Rows2 size={14} />
-            <span>并列等距</span>
+            <span>{tr("Column", "并列等距")}</span>
           </button>
-          <button type="button" className="arrange-btn" title="自动多行多列整齐网格排列" onClick={() => applyArrange("grid")}>
+          <button type="button" className="arrange-btn" title={tr("Arrange in a grid", "自动多行多列整齐网格排列")} onClick={() => applyArrange("grid")}>
             <LayoutGrid size={14} />
-            <span>网格排列</span>
+            <span>{tr("Grid", "网格排列")}</span>
           </button>
           <span className="arrange-sep" />
           <button
             type="button"
             className="arrange-btn icon-only"
             disabled={multiCount < 3}
-            title={multiCount < 3 ? "水平等距分布（至少选中 3 项）" : "水平等距分布：保持两端位置，中间等间距"}
-            aria-label="水平等距分布"
+            title={multiCount < 3 ? tr("Select at least three objects to distribute horizontally", "水平等距分布（至少选中 3 项）") : tr("Space evenly between the leftmost and rightmost objects", "水平等距分布：保持两端位置，中间等间距")}
+            aria-label={tr("Distribute horizontally", "水平等距分布")}
             onClick={() => applyArrange("distribute-h")}
           >
             <AlignHorizontalSpaceAround size={15} />
@@ -1836,8 +1837,8 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
             type="button"
             className="arrange-btn icon-only"
             disabled={multiCount < 3}
-            title={multiCount < 3 ? "垂直等距分布（至少选中 3 项）" : "垂直等距分布：保持两端位置，中间等间距"}
-            aria-label="垂直等距分布"
+            title={multiCount < 3 ? tr("Select at least three objects to distribute vertically", "垂直等距分布（至少选中 3 项）") : tr("Space evenly between the top and bottom objects", "垂直等距分布：保持两端位置，中间等间距")}
+            aria-label={tr("Distribute vertically", "垂直等距分布")}
             onClick={() => applyArrange("distribute-v")}
           >
             <AlignVerticalSpaceAround size={15} />
@@ -1853,22 +1854,22 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
             <button
               type="button"
               className={`arrange-btn icon-only${batchColorOpen ? " is-active" : ""}`}
-              title="批量修改颜色"
-              aria-label="批量修改颜色"
+              title={tr("Recolor selection", "批量修改颜色")}
+              aria-label={tr("Recolor selection", "批量修改颜色")}
               aria-expanded={batchColorOpen}
               onClick={() => setBatchColorOpen((v) => !v)}
             >
               <Palette size={15} />
             </button>
             {batchColorOpen && (
-              <div className="arrange-color-popover" role="menu" aria-label="批量配色">
+              <div className="arrange-color-popover" role="menu" aria-label={tr("Colors", "批量配色")}>
                 {CARD_COLORS.map((opt) => (
                   <button
                     key={opt.id}
                     type="button"
                     data-swatch-id={opt.id}
                     className="swatch-btn"
-                    title={`全部设为：${opt.label}`}
+                    title={(isChinese() ? `全部设为：${opt.label}` : `Apply ${opt.label} to all`)}
                     aria-label={opt.label}
                     style={{ ["--swatch" as string]: opt.swatch }}
                     onClick={() => {
@@ -1883,8 +1884,8 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
           <button
             type="button"
             className="arrange-btn icon-only"
-            title="批量复制选中项（Ctrl+D）"
-            aria-label="批量复制"
+            title={tr("Duplicate selection (Ctrl+D)", "批量复制选中项（Ctrl+D）")}
+            aria-label={tr("Duplicate", "批量复制")}
             onClick={() => useWorkspace.getState().batchDuplicate()}
           >
             <Copy size={14} />
@@ -1892,8 +1893,8 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
           <button
             type="button"
             className="arrange-btn icon-only danger"
-            title="批量删除选中项（Delete）"
-            aria-label="批量删除"
+            title={tr("Delete selection (Delete)", "批量删除选中项（Delete）")}
+            aria-label={tr("Delete", "批量删除")}
             onClick={() => useWorkspace.getState().deleteSelection()}
           >
             <Trash2 size={14} />
@@ -1902,8 +1903,8 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
           <button
             type="button"
             className="arrange-btn icon-only"
-            title="取消多选（Esc）"
-            aria-label="取消多选"
+            title={tr("Deselect (Esc)", "取消多选（Esc）")}
+            aria-label={tr("Deselect", "取消多选")}
             onClick={() => useWorkspace.getState().clearSelection()}
           >
             <X size={14} />
@@ -1913,29 +1914,29 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
 
       {isEmpty && (
         <div className="empty-hint" aria-hidden="true">
-          双击空白处新建便签，或从左侧把工具拖到画布上
+          {tr("Double-click to add a sticky note or drag a tool onto the canvas.", "双击空白处新建便签，或从左侧把工具拖到画布上")}
         </div>
       )}
 
       {fileDragging && (
         <div className="file-drop-hint" role="status">
           <ImagePlus size={16} />
-          <span>松开鼠标，把图片放到画布上</span>
+          <span>{tr("Drop to add images", "松开鼠标，把图片放到画布上")}</span>
         </div>
       )}
 
-      <div className="zoom-bar" role="group" aria-label="缩放与视图">
-        <button type="button" className="zoom-btn" title="缩小（Ctrl+滚轮）" aria-label="缩小" onClick={() => zoomAtCenter(cam.zoom / 1.15)}>
+      <div className="zoom-bar" role="group" aria-label={tr("Zoom and view", "缩放与视图")}>
+        <button type="button" className="zoom-btn" title={tr("Zoom out (Ctrl + scroll)", "缩小（Ctrl+滚轮）")} aria-label={tr("Zoom out", "缩小")} onClick={() => zoomAtCenter(cam.zoom / 1.15)}>
           <Minus size={15} />
         </button>
-        <button type="button" className="zoom-label" title="恢复到 100%" onClick={() => zoomAtCenter(1)}>
+        <button type="button" className="zoom-label" title={tr("Reset to 100%", "恢复到 100%")} onClick={() => zoomAtCenter(1)}>
           {Math.round(cam.zoom * 100)}%
         </button>
-        <button type="button" className="zoom-btn" title="放大（Ctrl+滚轮）" aria-label="放大" onClick={() => zoomAtCenter(cam.zoom * 1.15)}>
+        <button type="button" className="zoom-btn" title={tr("Zoom in (Ctrl + scroll)", "放大（Ctrl+滚轮）")} aria-label={tr("Zoom in", "放大")} onClick={() => zoomAtCenter(cam.zoom * 1.15)}>
           <Plus size={15} />
         </button>
         <span className="zoom-sep" />
-        <button type="button" className="zoom-btn" title="适应画布：显示全部内容" aria-label="适应画布" onClick={fitToContent}>
+        <button type="button" className="zoom-btn" title={tr("Fit all objects on screen", "适应画布：显示全部内容")} aria-label={tr("Fit to screen", "适应画布")} onClick={fitToContent}>
           <Maximize2 size={15} />
         </button>
       </div>

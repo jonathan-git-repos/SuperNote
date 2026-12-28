@@ -1,3 +1,4 @@
+import { tr } from "../lib/i18n";
 import { useLayoutEffect, useRef, useState } from "react";
 import { Bold, CheckSquare, Heading2, List, ListOrdered } from "lucide-react";
 import {
@@ -16,11 +17,11 @@ import { $prose, getMarkdown } from "@milkdown/kit/utils";
 import { useWorkspace } from "../store/useWorkspace";
 
 const tools = [
-  { id: "heading", label: "标题", icon: Heading2, shortcut: "Ctrl + 2", code: "Digit2" },
-  { id: "bold", label: "加粗", icon: Bold, shortcut: "Ctrl + B", code: "KeyB" },
-  { id: "bullet", label: "列表", icon: List, shortcut: "Ctrl + Shift + 8", code: "Digit8" },
-  { id: "ordered", label: "编号列表", icon: ListOrdered, shortcut: "Ctrl + Shift + 7", code: "Digit7" },
-  { id: "task", label: "待办", icon: CheckSquare, shortcut: "Ctrl + Shift + 9", code: "Digit9" },
+  { id: "heading", get label() { return tr("Heading", "标题"); }, icon: Heading2, shortcut: "Ctrl + 2", code: "Digit2" },
+  { id: "bold", get label() { return tr("Bold", "加粗"); }, icon: Bold, shortcut: "Ctrl + B", code: "KeyB" },
+  { id: "bullet", get label() { return tr("List", "列表"); }, icon: List, shortcut: "Ctrl + Shift + 8", code: "Digit8" },
+  { id: "ordered", get label() { return tr("Numbered list", "编号列表"); }, icon: ListOrdered, shortcut: "Ctrl + Shift + 7", code: "Digit7" },
+  { id: "task", get label() { return tr("To-do", "待办"); }, icon: CheckSquare, shortcut: "Ctrl + Shift + 9", code: "Digit9" },
 ] as const;
 
 type Tool = (typeof tools)[number]["id"];
@@ -63,7 +64,7 @@ export function PlanEditor({ cardId, day, initialValue }: PlanProps) {
         ctx.set(rootCtx, host);
         ctx.set(defaultValueCtx, initial.current);
         ctx.set(editorViewOptionsCtx, {
-          attributes: { "aria-label": "当天安排", spellcheck: "false" },
+          attributes: { "aria-label": tr("Daily plan", "当天安排"), spellcheck: "false" },
           handleKeyDown: (_, event) => {
             if (event.isComposing || !event.ctrlKey || event.altKey) return false;
             const tool = tools.find((item) =>
@@ -100,7 +101,7 @@ export function PlanEditor({ cardId, day, initialValue }: PlanProps) {
       setFormat(getGfmFormat(editor.ctx));
     }).catch((error) => {
       if (!disposed) {
-        console.error("无法加载当天安排", error);
+        console.error(tr("Could not load the plan", "无法加载当天安排"), error);
         setFailed(true);
       }
     });
@@ -117,7 +118,7 @@ export function PlanEditor({ cardId, day, initialValue }: PlanProps) {
 
   return (
     <>
-      <div className="plan-tools" role="group" aria-label="日程排版">
+      <div className="plan-tools" role="group" aria-label={tr("Plan formatting", "日程排版")}>
         {tools.map(({ id, label, shortcut, icon: Icon }) => (
           <button key={id} aria-label={label} title={label + " (" + shortcut + ")"} disabled={!format}
             aria-pressed={id === "heading" ? format?.headingLevel === 2 : id === "bold" ? !!format?.strong : format?.list === id}
@@ -128,7 +129,7 @@ export function PlanEditor({ cardId, day, initialValue }: PlanProps) {
         ))}
       </div>
       <div className="plan-rich" ref={root}>
-        {failed && <div role="alert" className="plan-error">无法打开当天安排，请关闭后重试。</div>}
+        {failed && <div role="alert" className="plan-error">{tr("Could not open the plan. Close it and try again.", "无法打开当天安排，请关闭后重试。")}</div>}
       </div>
     </>
   );

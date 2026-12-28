@@ -1,3 +1,4 @@
+import { tr, isChinese } from "../lib/i18n";
 import {
   useCallback,
   useEffect,
@@ -118,7 +119,7 @@ function resolvePreviewUrl(rawUrl: string): string | Promise<string> {
   if (!name) return rawUrl;
   if (docAssetCache.has(name)) {
     const cached = docAssetCache.get(name);
-    return typeof cached === "string" ? cached : docAssetPlaceholder(`图片找不到：${name}`);
+    return typeof cached === "string" ? cached : docAssetPlaceholder((isChinese() ? `图片找不到：${name}` : `Image not found: ${name}`));
   }
   return (async () => {
     let url: string | null = null;
@@ -128,7 +129,7 @@ function resolvePreviewUrl(rawUrl: string): string | Promise<string> {
       url = null;
     }
     docAssetCache.set(name, url);
-    return url ?? docAssetPlaceholder(`图片找不到：${name}`);
+    return url ?? docAssetPlaceholder((isChinese() ? `图片找不到：${name}` : `Image not found: ${name}`));
   })();
 }
 
@@ -161,7 +162,7 @@ async function uploadNoteImage(file: File): Promise<string> {
     result = await api.assets.importImageData(dataUrl, file.name || "image.png");
   }
   if (!result) {
-    useWorkspace.getState().showToast("图片插入失败：仅支持 png / jpg / gif / webp / svg / bmp / avif，单张不超过 80MB");
+    useWorkspace.getState().showToast(tr("Use a PNG, JPG, GIF, WebP, SVG, BMP or AVIF image up to 80 MB.", "图片插入失败：仅支持 png / jpg / gif / webp / svg / bmp / avif，单张不超过 80MB"));
     throw new Error("unsupported image");
   }
   docAssetCache.set(result.asset, result.dataUrl ?? null);
@@ -307,7 +308,7 @@ export function DocPage({ card, columnId }: { card: DocCard; columnId?: string }
     const crepe = new Crepe({
       root,
       defaultValue: initialMarkdown,
-      locale: DOC_LOCALE,
+      locale: isChinese() ? DOC_LOCALE : undefined,
       features: {
         [CrepeFeature.TopBar]: true,
         [CrepeFeature.Frontmatter]: false,
@@ -317,26 +318,26 @@ export function DocPage({ card, columnId }: { card: DocCard; columnId?: string }
       featureConfigs: {
         [CrepeFeature.TopBar]: {
           headingOptions: [
-            { label: "正文", level: null },
-            { label: "标题 1", level: 1 },
-            { label: "标题 2", level: 2 },
-            { label: "标题 3", level: 3 },
+            { label: tr("Paragraph", "正文"), level: null },
+            { label: tr("Heading 1", "标题 1"), level: 1 },
+            { label: tr("Heading 2", "标题 2"), level: 2 },
+            { label: tr("Heading 3", "标题 3"), level: 3 },
           ],
         },
         [CrepeFeature.ImageBlock]: {
           onUpload: uploadNoteImage,
           proxyDomURL: resolvePreviewUrl,
-          blockUploadButton: "选择图片",
-          blockUploadPlaceholderText: "粘贴图片链接，或点左侧按钮选择电脑里的图片",
-          blockCaptionPlaceholderText: "写图片说明…",
-          blockConfirmButton: "确定",
-          inlineUploadButton: "选择图片",
-          inlineUploadPlaceholderText: "粘贴图片链接…",
-          inlineConfirmButton: "确定",
+          blockUploadButton: tr("Choose image", "选择图片"),
+          blockUploadPlaceholderText: tr("Paste an image URL or choose a local file on the left", "粘贴图片链接，或点左侧按钮选择电脑里的图片"),
+          blockCaptionPlaceholderText: tr("Add a caption…", "写图片说明…"),
+          blockConfirmButton: tr("OK", "确定"),
+          inlineUploadButton: tr("Choose image", "选择图片"),
+          inlineUploadPlaceholderText: tr("Paste image URL…", "粘贴图片链接…"),
+          inlineConfirmButton: tr("OK", "确定"),
           maxWidth: 860,
         },
         [CrepeFeature.Latex]: {
-          inlineEditConfirmLabel: "完成",
+          inlineEditConfirmLabel: tr("Done", "完成"),
           katexOptions: { throwOnError: false, strict: "ignore" },
         },
       },
@@ -378,8 +379,8 @@ export function DocPage({ card, columnId }: { card: DocCard; columnId?: string }
         setReady(true);
       })
       .catch((error) => {
-        console.error("[Mila] 打开笔记编辑器失败", error);
-        useWorkspace.getState().showToast("打开笔记编辑器失败，请重试");
+        console.error(tr("[SuperNote] Editor failed to open", "[Mila] 打开笔记编辑器失败"), error);
+        useWorkspace.getState().showToast(tr("Could not open the editor. Please try again.", "打开笔记编辑器失败，请重试"));
       });
 
     return () => {
@@ -504,7 +505,7 @@ export function DocPage({ card, columnId }: { card: DocCard; columnId?: string }
             /* ignore */
           }
         }
-        void st().flushSave().then(() => st().showToast("笔记已保存"));
+        void st().flushSave().then(() => st().showToast(tr("Note saved", "笔记已保存")));
       } else if (key === "\\") {
         event.preventDefault();
         updatePrefs({ outlineOpen: !prefs.outlineOpen });
@@ -530,7 +531,7 @@ export function DocPage({ card, columnId }: { card: DocCard; columnId?: string }
         }
       });
     } catch (error) {
-      console.error("[Mila] 笔记格式命令失败", error);
+      console.error(tr("[SuperNote] Formatting failed", "[Mila] 笔记格式命令失败"), error);
     }
   };
 
@@ -671,8 +672,8 @@ export function DocPage({ card, columnId }: { card: DocCard; columnId?: string }
       docAssetCache.set(picked.asset, picked.dataUrl ?? null);
       insertImageAssetIntoEditor(picked.asset, picked.name, null, false);
     } catch (error) {
-      console.error("[Mila] 选择图片失败", error);
-      st().showToast("插入图片失败，请重试");
+      console.error(tr("[SuperNote] Image selection failed", "[Mila] 选择图片失败"), error);
+      st().showToast(tr("Could not insert the image. Please try again.", "插入图片失败，请重试"));
     }
   };
 
@@ -687,8 +688,8 @@ export function DocPage({ card, columnId }: { card: DocCard; columnId?: string }
           added += 1;
         } catch (error) {
           if (!(error instanceof Error) || error.message !== "unsupported image") {
-            console.error("[Mila] 插入图片失败", error);
-            useWorkspace.getState().showToast("插入图片失败，请重试");
+            console.error(tr("[SuperNote] Image insertion failed", "[Mila] 插入图片失败"), error);
+            useWorkspace.getState().showToast(tr("Could not insert the image. Please try again.", "插入图片失败，请重试"));
           }
         }
       }
@@ -729,7 +730,7 @@ export function DocPage({ card, columnId }: { card: DocCard; columnId?: string }
       setDragOver(false);
       const files = Array.from(event.dataTransfer?.files || []).filter(isImageFile);
       if (files.length === 0) {
-        useWorkspace.getState().showToast("只能把图片文件（png / jpg / gif / webp / svg / bmp / avif）拖进笔记");
+        useWorkspace.getState().showToast(tr("Only PNG, JPG, GIF, WebP, SVG, BMP and AVIF images can be dropped into notes.", "只能把图片文件（png / jpg / gif / webp / svg / bmp / avif）拖进笔记"));
         return;
       }
       void insertImageFiles(files, { x: event.clientX, y: event.clientY });
@@ -797,10 +798,10 @@ export function DocPage({ card, columnId }: { card: DocCard; columnId?: string }
     try {
       await navigator.clipboard.writeText(full);
       setCopied(true);
-      st().showToast("已复制 Markdown 全文");
+      st().showToast(tr("Markdown copied", "已复制 Markdown 全文"));
       window.setTimeout(() => setCopied(false), 1600);
     } catch {
-      st().showToast("复制失败，请手动全选复制");
+      st().showToast(tr("Could not copy. Select the text and copy it manually.", "复制失败，请手动全选复制"));
     }
   };
 
@@ -838,28 +839,28 @@ export function DocPage({ card, columnId }: { card: DocCard; columnId?: string }
   };
 
   const blockEntries: MenuEntry[] = [
-    { action: "paragraph", label: "正文", icon: <Pilcrow size={15} /> },
-    { action: "h1", label: "标题 1", icon: <Heading1 size={15} /> },
-    { action: "h2", label: "标题 2", icon: <Heading2 size={15} /> },
-    { action: "h3", label: "标题 3", icon: <Heading3 size={15} /> },
-    { action: "ul", label: "无序列表", icon: <List size={15} /> },
-    { action: "ol", label: "有序列表", icon: <ListOrdered size={15} /> },
-    { action: "task", label: "任务清单", icon: <ListChecks size={15} /> },
-    { action: "quote", label: "引用", icon: <Quote size={15} /> },
-    { action: "code", label: "代码块", icon: <Code2 size={15} /> },
-    { action: "hr", label: "分割线", icon: <Minus size={15} /> },
+    { action: "paragraph", label: tr("Paragraph", "正文"), icon: <Pilcrow size={15} /> },
+    { action: "h1", label: tr("Heading 1", "标题 1"), icon: <Heading1 size={15} /> },
+    { action: "h2", label: tr("Heading 2", "标题 2"), icon: <Heading2 size={15} /> },
+    { action: "h3", label: tr("Heading 3", "标题 3"), icon: <Heading3 size={15} /> },
+    { action: "ul", label: tr("Bulleted list", "无序列表"), icon: <List size={15} /> },
+    { action: "ol", label: tr("Numbered list", "有序列表"), icon: <ListOrdered size={15} /> },
+    { action: "task", label: tr("Task list", "任务清单"), icon: <ListChecks size={15} /> },
+    { action: "quote", label: tr("Quote", "引用"), icon: <Quote size={15} /> },
+    { action: "code", label: tr("Code block", "代码块"), icon: <Code2 size={15} /> },
+    { action: "hr", label: tr("Divider", "分割线"), icon: <Minus size={15} /> },
   ];
   const insertEntries: MenuEntry[] = [
-    { action: "math", label: "数学公式", icon: <Sigma size={15} /> },
-    { action: "table", label: "表格", icon: <Table2 size={15} /> },
-    { action: "image", label: "图片", icon: <ImageIcon size={15} /> },
+    { action: "math", label: tr("Equation", "数学公式"), icon: <Sigma size={15} /> },
+    { action: "table", label: tr("Table", "表格"), icon: <Table2 size={15} /> },
+    { action: "image", label: tr("Image", "图片"), icon: <ImageIcon size={15} /> },
   ];
   const inlineEntries: MenuEntry[] = [
-    { action: "bold", label: "加粗", icon: <Bold size={15} /> },
-    { action: "italic", label: "斜体", icon: <Italic size={15} /> },
-    { action: "strike", label: "删除线", icon: <Strikethrough size={15} /> },
-    { action: "inlineCode", label: "行内代码", icon: <Code2 size={15} /> },
-    { action: "link", label: "链接", icon: <Link2 size={15} /> },
+    { action: "bold", label: tr("Bold", "加粗"), icon: <Bold size={15} /> },
+    { action: "italic", label: tr("Italic", "斜体"), icon: <Italic size={15} /> },
+    { action: "strike", label: tr("Strikethrough", "删除线"), icon: <Strikethrough size={15} /> },
+    { action: "inlineCode", label: tr("Inline code", "行内代码"), icon: <Code2 size={15} /> },
+    { action: "link", label: tr("Link", "链接"), icon: <Link2 size={15} /> },
   ];
 
   const renderMenuEntries = (entries: MenuEntry[], grid = false) => (
@@ -891,24 +892,24 @@ export function DocPage({ card, columnId }: { card: DocCard; columnId?: string }
       ref={pageRef}
       className={`doc-page${dragOver ? " is-dragover" : ""}${prefs.wide ? " is-wide" : ""}${prefs.outlineOpen ? " has-outline" : ""}`}
       role="region"
-      aria-label={`笔记：${card.title || "未命名笔记"}`}
+      aria-label={tr("Note: ", "笔记：") + (card.title || tr("Untitled note", "未命名笔记"))}
       style={editorStyle}
     >
       <header className="doc-header">
         <div className="doc-header-left">
-          <button type="button" className="doc-back-btn" title="保存并返回画板" onClick={() => st().closeDoc()}>
+          <button type="button" className="doc-back-btn" title={tr("Save and return to the board", "保存并返回画板")} onClick={() => st().closeDoc()}>
             <ArrowLeft size={15} />
-            <span>返回画板</span>
+            <span>{tr("Back to board", "返回画板")}</span>
           </button>
           <span className={`doc-compact-title${showCompactTitle ? " is-visible" : ""}`}>
-            {card.title || "未命名笔记"}
+            {card.title || tr("Untitled note", "未命名笔记")}
           </span>
         </div>
 
         <div className="doc-header-right">
-          <span className={`doc-status-pill is-${saveStatus}`} title="自动保存到本地 · Ctrl+S 立即保存">
+          <span className={`doc-status-pill is-${saveStatus}`} title={tr("Saved locally. Press Ctrl+S to save now.", "自动保存到本地 · Ctrl+S 立即保存")}>
             <span className="doc-status-dot" aria-hidden="true" />
-            <span>{saveStatus === "saved" ? "已保存" : saveStatus === "saving" ? "保存中" : "保存失败"}</span>
+            <span>{saveStatus === "saved" ? tr("Saved", "已保存") : saveStatus === "saving" ? tr("Saving", "保存中") : tr("Save failed", "保存失败")}</span>
           </span>
 
           <span className="doc-header-sep" />
@@ -916,34 +917,34 @@ export function DocPage({ card, columnId }: { card: DocCard; columnId?: string }
           <button
             type="button"
             className={`doc-ctrl-btn${prefs.outlineOpen ? " is-active" : ""}`}
-            title="目录大纲（Ctrl+\）"
+            title={tr("Outline (Ctrl+\\)", "目录大纲（Ctrl+\\）")}
             aria-pressed={prefs.outlineOpen}
             onClick={() => updatePrefs({ outlineOpen: !prefs.outlineOpen })}
           >
             <ListTree size={15} />
-            <span>目录</span>
+            <span>{tr("Outline", "目录")}</span>
             {headings.length > 0 && <small className="doc-ctrl-badge">{headings.length}</small>}
           </button>
 
           <button
             type="button"
             className="doc-ctrl-btn"
-            title="插入本地图片（也可直接拖入或粘贴截图）"
+            title={tr("Insert a local image, drop a file or paste a screenshot", "插入本地图片（也可直接拖入或粘贴截图）")}
             onClick={() => void pickAndInsertImage()}
           >
             <ImagePlus size={15} />
-            <span>插图</span>
+            <span>{tr("Image", "插图")}</span>
           </button>
 
           <button
             type="button"
             className={`doc-ctrl-btn${mode === "source" ? " is-active" : ""}`}
-            title={mode === "source" ? "切换回所见即所得（Ctrl+/）" : "切换到 Markdown 源码直编（Ctrl+/）"}
+            title={mode === "source" ? tr("Switch to visual editing (Ctrl+/)", "切换回所见即所得（Ctrl+/）") : tr("Edit Markdown source (Ctrl+/)", "切换到 Markdown 源码直编（Ctrl+/）")}
             aria-pressed={mode === "source"}
             onClick={toggleMode}
           >
             {mode === "source" ? <Eye size={15} /> : <FileCode2 size={15} />}
-            <span>{mode === "source" ? "阅读编排" : "源码"}</span>
+            <span>{mode === "source" ? tr("Visual", "阅读编排") : tr("Source", "源码")}</span>
           </button>
 
           <span className="doc-header-sep" />
@@ -951,32 +952,32 @@ export function DocPage({ card, columnId }: { card: DocCard; columnId?: string }
           <button
             type="button"
             className={`doc-ctrl-btn icon-only${prefs.wide ? " is-active" : ""}`}
-            title={prefs.wide ? "切换到舒适阅读宽度" : "切换到宽幅页面"}
-            aria-label={prefs.wide ? "舒适宽度" : "宽幅页面"}
+            title={prefs.wide ? tr("Switch to reading width", "切换到舒适阅读宽度") : tr("Switch to wide view", "切换到宽幅页面")}
+            aria-label={prefs.wide ? tr("Reading width", "舒适宽度") : tr("Wide view", "宽幅页面")}
             aria-pressed={prefs.wide}
             onClick={() => updatePrefs({ wide: !prefs.wide })}
           >
             <MoveHorizontal size={15} />
           </button>
 
-          <div className="doc-fontsize-group" role="group" aria-label="正文字号">
+          <div className="doc-fontsize-group" role="group" aria-label={tr("Text size", "正文字号")}>
             <button
               type="button"
               className="doc-fs-btn"
               disabled={prefs.fontSize <= 14}
-              title="缩小字号"
-              aria-label="缩小字号"
+              title={tr("Decrease text size", "缩小字号")}
+              aria-label={tr("Decrease text size", "缩小字号")}
               onClick={() => updatePrefs({ fontSize: clamp(prefs.fontSize - 1, 14, 20) })}
             >
               <Minus size={12} />
             </button>
-            <span className="doc-fs-val" title="正文字号">{prefs.fontSize}</span>
+            <span className="doc-fs-val" title={tr("Text size", "正文字号")}>{prefs.fontSize}</span>
             <button
               type="button"
               className="doc-fs-btn"
               disabled={prefs.fontSize >= 20}
-              title="放大字号"
-              aria-label="放大字号"
+              title={tr("Increase text size", "放大字号")}
+              aria-label={tr("Increase text size", "放大字号")}
               onClick={() => updatePrefs({ fontSize: clamp(prefs.fontSize + 1, 14, 20) })}
             >
               <Plus size={12} />
@@ -986,8 +987,8 @@ export function DocPage({ card, columnId }: { card: DocCard; columnId?: string }
           <button
             type="button"
             className="doc-ctrl-btn icon-only"
-            title="复制整篇笔记的 Markdown"
-            aria-label="复制 Markdown"
+            title={tr("Copy the entire note as Markdown", "复制整篇笔记的 Markdown")}
+            aria-label={tr("Copy Markdown", "复制 Markdown")}
             onClick={() => void copyMarkdown()}
           >
             {copied ? <Check size={15} /> : <Copy size={14} />}
@@ -1007,14 +1008,14 @@ export function DocPage({ card, columnId }: { card: DocCard; columnId?: string }
 
       <div className="doc-workspace">
         {prefs.outlineOpen && (
-          <aside className="doc-outline" aria-label="文档目录">
+          <aside className="doc-outline" aria-label={tr("Document outline", "文档目录")}>
             <div className="doc-outline-head">
-              <span>目录大纲</span>
+              <span>{tr("Outline", "目录大纲")}</span>
               {headings.length > 0 && <small>{headings.length}</small>}
             </div>
             {headings.length === 0 ? (
               <div className="doc-outline-empty">
-                输入 <code># 标题</code> 或在工具栏选择标题层级，目录会自动生成。
+                {tr("Type ", "输入")} <code>{tr("# Heading", "# 标题")}</code> {tr(" or choose a heading level in the toolbar to build the outline.", "或在工具栏选择标题层级，目录会自动生成。")}
               </div>
             ) : (
               <nav className="doc-outline-list">
@@ -1054,8 +1055,8 @@ export function DocPage({ card, columnId }: { card: DocCard; columnId?: string }
                 className="doc-cover-title"
                 type="text"
                 value={card.title}
-                placeholder="无标题笔记"
-                aria-label="笔记标题"
+                placeholder={tr("Untitled note", "无标题笔记")}
+                aria-label={tr("Note title", "笔记标题")}
                 spellCheck={false}
                 maxLength={80}
                 onChange={(event) => st().updateDoc(card.id, { title: event.target.value })}
@@ -1071,7 +1072,7 @@ export function DocPage({ card, columnId }: { card: DocCard; columnId?: string }
 
             <div className="doc-crepe-wrap" style={{ display: mode === "source" ? "none" : undefined }}>
               <div ref={rootRef} className="doc-crepe-root" />
-              {!ready && <div className="doc-editor-loading">正在打开编辑器…</div>}
+              {!ready && <div className="doc-editor-loading">{tr("Opening editor…", "正在打开编辑器…")}</div>}
             </div>
 
             {mode === "source" && (
@@ -1080,9 +1081,9 @@ export function DocPage({ card, columnId }: { card: DocCard; columnId?: string }
                   ref={sourceRef}
                   className="doc-source-textarea"
                   value={card.markdown}
-                  placeholder="直接编写 Markdown 源码… 支持 $行内公式$、$$独立公式$$、表格、代码块，直接拖入或粘贴图片"
+                  placeholder={tr("Write Markdown here… Use $inline math$, $$display math$$, tables and code blocks. Drag or paste images.", "直接编写 Markdown 源码… 支持 $行内公式$、$$独立公式$$、表格、代码块，直接拖入或粘贴图片")}
                   spellCheck={false}
-                  aria-label="Markdown 源码"
+                  aria-label={tr("Markdown source", "Markdown 源码")}
                   onChange={(event) => st().updateDoc(card.id, { markdown: event.target.value })}
                   onKeyDown={onSourceKeyDown}
                 />
@@ -1102,7 +1103,7 @@ export function DocPage({ card, columnId }: { card: DocCard; columnId?: string }
         <div className="doc-drop-mask" aria-hidden="true">
           <div className="doc-drop-card">
             <ImageIcon size={22} />
-            <span>松开鼠标，把图片插入这篇笔记（也可以直接粘贴截图）</span>
+            <span>{tr("Drop to insert images. You can also paste screenshots.", "松开鼠标，把图片插入这篇笔记（也可以直接粘贴截图）")}</span>
           </div>
         </div>
       )}
@@ -1117,15 +1118,15 @@ export function DocPage({ card, columnId }: { card: DocCard; columnId?: string }
           extra={
             <div className="doc-ctx-sections" onMouseDown={(event) => event.preventDefault()}>
               <div className="menu-section">
-                <div className="menu-label">把当前段落变成</div>
+                <div className="menu-label">{tr("Change paragraph to", "把当前段落变成")}</div>
                 {renderMenuEntries(blockEntries, true)}
               </div>
               <div className="menu-section">
-                <div className="menu-label">插入</div>
+                <div className="menu-label">{tr("Insert", "插入")}</div>
                 {renderMenuEntries(insertEntries)}
               </div>
               <div className="menu-section">
-                <div className="menu-label">文字样式（先选中文字）</div>
+                <div className="menu-label">{tr("Format selection", "文字样式（先选中文字）")}</div>
                 {renderMenuEntries(inlineEntries, true)}
               </div>
             </div>

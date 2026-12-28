@@ -1,3 +1,4 @@
+import { tr } from "../lib/i18n";
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { COLUMN_WIDTH, COLUMN_MIN_WIDTH, FOLDER_INSET, FOLDER_SIZE, NOTE_WIDTH, round } from "../lib/model";
 import { selectCamera, useWorkspace } from "../store/useWorkspace";
@@ -130,7 +131,7 @@ export function useItemResize(target: Target) {
       }}>
         {edges.map((dir) => (
           <span key={dir} className={"resize-handle resize-" + dir} data-dir={dir}
-            style={{ cursor: dir + "-resize" }} title="拖动调整大小，双击恢复自动高度"
+            style={{ cursor: dir + "-resize" }} title={tr("Drag to resize. Double-click to restore automatic height.", "拖动调整大小，双击恢复自动高度")}
             onPointerDown={(event) => start(event, dir)} />
         ))}
       </div>

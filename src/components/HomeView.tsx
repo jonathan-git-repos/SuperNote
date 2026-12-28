@@ -1,3 +1,4 @@
+import { tr, isChinese } from "../lib/i18n";
 import { useMemo, useState, type MouseEvent } from "react";
 import { FolderOpen, FolderSync, LayoutGrid, Pencil, Plus, Trash2 } from "lucide-react";
 import type { BoardSummary } from "../types";
@@ -46,33 +47,33 @@ export function HomeView() {
       <div className="home-container">
         <header className="home-header">
           <div className="home-header-text">
-            <div className="eyebrow">LOCAL WORKSPACE</div>
+            <div className="eyebrow">{tr("LOCAL WORKSPACE", "本地工作区")}</div>
             <h1>
               <Editable
                 className="home-workspace-name"
-                value={index?.name ?? "我的工作空间"}
-                placeholder="工作空间名称"
+                value={index?.name ?? tr("My workspace", "我的工作空间")}
+                placeholder={tr("Workspace name", "工作空间名称")}
                 singleLine
-                ariaLabel="工作空间名称"
+                ariaLabel={tr("Workspace name", "工作空间名称")}
                 onCommit={(value) => void st().renameWorkspace(value)}
               />
             </h1>
           </div>
           <button type="button" className="btn primary large" disabled={creating} onClick={() => void createBlankBoard()}>
             <Plus size={17} />
-            <span>新建空白画板</span>
+            <span>{tr("New blank board", "新建空白画板")}</span>
           </button>
         </header>
 
-        <div className="workspace-bar" title="工作区里的所有画板、图片和附件都保存在这个本地文件夹中">
+        <div className="workspace-bar" title={tr("All boards, images and attachments are stored in this local folder", "工作区里的所有画板、图片和附件都保存在这个本地文件夹中")}>
           <span className="workspace-bar-label">
             <FolderOpen size={14} />
-            本地文件夹
+            {tr("Local folder", "本地文件夹")}
           </span>
           <code className="workspace-path">{info?.workspaceDir ?? "…"}</code>
           <span className="workspace-bar-actions">
             <button type="button" className="workspace-link" onClick={() => void window.mila?.workspace.reveal()}>
-              打开文件夹
+              {tr("Open folder", "打开文件夹")}
             </button>
             <button
               type="button"
@@ -84,16 +85,16 @@ export function HomeView() {
               }}
             >
               <FolderSync size={13} />
-              切换文件夹…
+              {tr("Switch folder…", "切换文件夹…")}
             </button>
           </span>
         </div>
 
         <section className="home-section">
           <div className="section-head">
-            <h2>画板</h2>
+            <h2>{tr("Boards", "画板")}</h2>
             {boards.length > 0 && <span className="section-count">{boards.length}</span>}
-            <span className="section-hint">点开一块画板，就是一块自由画布；从左侧工具栏选择想创作的内容。</span>
+            <span className="section-hint">{tr("Open a board and drag tools from the left to start creating.", "点开一块画板，就是一块自由画布；从左侧工具栏选择想创作的内容。")}</span>
           </div>
 
           {boards.length === 0 ? (
@@ -101,11 +102,11 @@ export function HomeView() {
               <div className="home-empty-icon">
                 <LayoutGrid size={26} strokeWidth={1.6} />
               </div>
-              <div className="home-empty-title">这里还没有画板</div>
-              <div className="home-empty-desc">新建一块空白画板，所有内容都会自动保存在上面的本地文件夹里。</div>
+              <div className="home-empty-title">{tr("No boards yet", "这里还没有画板")}</div>
+              <div className="home-empty-desc">{tr("Create a board to get started. Changes are saved to the folder above.", "新建一块空白画板，所有内容都会自动保存在上面的本地文件夹里。")}</div>
               <button type="button" className="btn primary" disabled={creating} onClick={() => void createBlankBoard()}>
                 <Plus size={16} />
-                新建空白画板
+                {tr("New blank board", "新建空白画板")}
               </button>
             </div>
           ) : (
@@ -116,7 +117,7 @@ export function HomeView() {
                   className={`home-board-tile bg-${board.color}${creating ? " busy" : ""}`}
                   role="button"
                   tabIndex={0}
-                  title={`打开画板：${board.title}`}
+                  title={(isChinese() ? `打开画板：${board.title}` : `Open board: ${board.title}`)}
                   onClick={() => void st().openBoard(board.id)}
                   onContextMenu={(event) => openTileMenu(event, board)}
                   onKeyDown={(event) => {
@@ -151,8 +152,8 @@ export function HomeView() {
                 <span className="add-tile-icon">
                   <Plus size={22} strokeWidth={2} />
                 </span>
-                <span className="add-tile-label">新建画板</span>
-                <span className="add-tile-sub">开始一块自由画布</span>
+                <span className="add-tile-label">{tr("New board", "新建画板")}</span>
+                <span className="add-tile-sub">{tr("Start with a blank canvas", "开始一块自由画布")}</span>
               </button>
             </div>
           )}
@@ -166,17 +167,17 @@ export function HomeView() {
           onClose={() => setTileMenu(null)}
           items={[
             {
-              label: "打开画板",
+              label: tr("Open board", "打开画板"),
               icon: <FolderOpen size={15} />,
               onClick: () => void st().openBoard(tileMenu.board.id),
             },
             {
-              label: "重命名画板…",
+              label: tr("Rename board…", "重命名画板…"),
               icon: <Pencil size={15} />,
               onClick: () => setRenameTarget(tileMenu.board),
             },
             {
-              label: "删除画板…",
+              label: tr("Delete board…", "删除画板…"),
               icon: <Trash2 size={15} />,
               danger: true,
               onClick: () => setDeleteTarget(tileMenu.board),
@@ -187,9 +188,9 @@ export function HomeView() {
 
       {renameTarget && (
         <RenameDialog
-          title="重命名画板"
+          title={tr("Rename board", "重命名画板")}
           initial={renameTarget.title}
-          placeholder="画板名称"
+          placeholder={tr("Board name", "画板名称")}
           maxLength={48}
           onClose={() => setRenameTarget(null)}
           onConfirm={(value) => void st().renameBoard(renameTarget.id, value)}
@@ -198,9 +199,9 @@ export function HomeView() {
 
       {deleteTarget && (
         <ConfirmDialog
-          title="删除这块画板？"
-          message={`「${deleteTarget.title}」会被移到工作区文件夹的 trash 目录；需要时可以从那里手动找回。`}
-          confirmLabel="删除画板"
+          title={tr("Delete this board?", "删除这块画板？")}
+          message={(isChinese() ? `「${deleteTarget.title}」会被移到工作区文件夹的 trash 目录；需要时可以从那里手动找回。` : `“${deleteTarget.title}” will move to the trash folder in your workspace. You can recover it manually.`)}
+          confirmLabel={tr("Delete board", "删除画板")}
           danger
           onClose={() => setDeleteTarget(null)}
           onConfirm={() => void st().deleteBoard(deleteTarget.id)}

@@ -44,6 +44,16 @@ function loadSavedUiZoom() {
   return cfg && typeof cfg.uiZoom === "number" ? clampUiZoom(cfg.uiZoom) : 1;
 }
 
+let language = "en";
+const tr = (en, zh) => language === "zh-CN" ? zh : en;
+ipcMain.on("app:language", event => { event.returnValue = language; });
+ipcMain.handle("app:setLanguage", (_event, value) => {
+  if (value !== "en" && value !== "zh-CN") throw new Error("Invalid language");
+  const config = { ...readJson(configFile(), {}), language: value };
+  atomicWrite(configFile(), JSON.stringify(config, null, 2));
+  language = value;
+});
+
 function normalizeTheme(value) {
   return value === "dark" ? "dark" : "light";
 }
@@ -142,7 +152,7 @@ function atomicWrite(file, text) {
 
 function setWorkspaceDir(dir) {
   const next = path.resolve(dir);
-  const nextStorage = createStorage(next);
+  const nextStorage = createStorage(next, tr);
   nextStorage.ensure();
   fs.accessSync(next, fs.constants.W_OK);
   workspaceDir = next;
@@ -164,7 +174,7 @@ async function initWorkspacePaths() {
     setWorkspaceDir(dir);
   } catch (error) {
     const result = await dialog.showOpenDialog({
-      title: "无法写入工作区，请选择可写的文件夹",
+      title: tr("Cannot write to the workspace. Choose a writable folder.", "无法写入工作区，请选择可写的文件夹"),
       properties: ["openDirectory", "createDirectory"],
     });
     if (result.canceled || !result.filePaths.length) throw error;
@@ -187,8 +197,8 @@ function ensureWorkspace() {
 async function chooseWorkspace() {
   if (!mainWindow) return { dir: null };
   const result = await dialog.showOpenDialog(mainWindow, {
-    title: "选择本地工作区文件夹",
-    buttonLabel: "使用这个文件夹",
+    title: tr("Select a local workspace folder", "选择本地工作区文件夹"),
+    buttonLabel: tr("Use this folder", "使用这个文件夹"),
     properties: ["openDirectory", "createDirectory"],
   });
   if (result.canceled || result.filePaths.length === 0) return { dir: null };
@@ -256,13 +266,13 @@ function copyImageIntoAssets(src) {
 async function pickImage() {
   if (!mainWindow) return null;
   const result = await dialog.showOpenDialog(mainWindow, {
-    title: "选择图片",
+    title: tr("Choose an image", "选择图片"),
     properties: ["openFile"],
-    filters: [{ name: "图片", extensions: ["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "avif"] }],
+    filters: [{ name: tr("Images", "图片"), extensions: ["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "avif"] }],
   });
   if (result.canceled || result.filePaths.length === 0) return null;
   const picked = copyImageIntoAssets(result.filePaths[0]);
-  if (!picked) throw new Error("不支持的图片格式或文件过大");
+  if (!picked) throw new Error(tr("Unsupported image format or file too large", "不支持的图片格式或文件过大"));
   return picked;
 }
 
@@ -473,11 +483,12 @@ if (!gotSingleInstanceLock) {
 app.whenReady().then(async () => {
   if (!gotSingleInstanceLock) return;
   migrateLegacyConfigIfNeeded();
+  language = readJson(configFile(), {})?.language === "zh-CN" ? "zh-CN" : "en";
   nativeTheme.themeSource = loadSavedTheme();
   try {
     await initWorkspacePaths();
   } catch (error) {
-    dialog.showErrorBox("无法打开工作区", String(error));
+    dialog.showErrorBox(tr("Cannot open workspace", "无法打开工作区"), String(error));
     app.quit();
     return;
   }

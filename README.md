@@ -1,12 +1,16 @@
-<p align="center"><img src="build/icon.png" alt="SuperNote" width="96"></p>
-
 # SuperNote
 
-SuperNote 是一款面向 Windows 的本地可视化笔记应用。可以在同一块画板上整理便签、待办、链接、图片和 Markdown 长笔记，用连线表示关系，或把一组相关内容放进子画板。无需注册账号。
+**English** · [简体中文](README.zh-CN.md)
 
-## 从源码运行
+SuperNote is a local-first visual notebook for Windows. Arrange notes, images, links and checklists on a canvas. Connect ideas with arrows, open folders as sub-boards and plan each day on a calendar. Your work lives in a folder on your computer. No account is required.
 
-使用 Windows x64、Git 和 Node.js（已在 Node.js 26 上测试）。在 PowerShell 中运行
+![A travel journal board with an original Mount Fuji cover, an editorial group, a production calendar and a print checklist](docs/images/field-journal.png)
+
+*Postcards from Japan* brings a cover design, a draft and a shot list onto one board. Double-click the draft to open the full Markdown editor, then return to the board to see what still needs a photo.
+
+## Run from source
+
+Use Windows x64, Git and Node.js. The project has been tested with Node.js 26. Close any running instance of SuperNote, then run these commands in PowerShell.
 
 ```powershell
 git clone https://github.com/jonathan-git-repos/SuperNote.git
@@ -16,77 +20,78 @@ npm run build
 npm start
 ```
 
-首次运行需要下载 Electron。开发时可使用 `npm run dev`，它会同时启动 Vite 和 Electron。请先关闭已运行的 SuperNote 实例。
+The first install downloads Electron. For development, `npm run dev` starts Vite and Electron together.
 
-## 开始使用
+**Language** defaults to English. Choose **Settings → Language → 简体中文** on the workspace or board to switch immediately. SuperNote remembers the choice on this computer. Existing titles and notes keep their original text.
 
-1. 双击画布空白处新建纯文本便签，双击便签后输入正文，也可把左侧的工具拖到画布上。图片可以从资源管理器拖入，也可以复制后在画板按 Ctrl + V 粘贴。
-2. 单击左侧工具栏的「连线」或把它拖到画板上，新建连线，拖动两端可吸附或移离对象，拖动中间的小点调整弧度，连线和淡色引导段属于同一条曲线，两端会沿对象边缘移动，接近直线时会自动吸附。框选可以选中连线，右键可更改颜色、粗细和线型。
-3. 双击笔记卡片进入长文编辑器，可插入图片、表格、代码和数学公式，也可以编辑 Markdown 源码。
-4. 双击文件夹进入子画板。点击左上角的应用标志返回工作台，可以查看、打开或切换工作区。
+## Build a board
 
-拖动画板上的分组、文件夹或卡片时，靠近其他对象的边缘或中心会自动吸附。按住 Alt 可暂时关闭吸附。多选后可用顶部工具栏对齐、等距分布或排成网格。
+- **Sticky notes** — Double-click empty space to create one. Drag to move it, or double-click the text to edit and select it. A sticky note needs no title.
+- **Images and links** — Paste a screenshot with Ctrl+V or drag files from Explorer. Drag the lower-right corner of an image to scale it proportionally. Sticky notes can be resized freely. Give link cards a cover and a description.
+- **Notes and checklists** — Open a note to write with headings, tables, images, code and math. Ctrl+/ switches between visual editing and Markdown source. Long to-do items wrap automatically. Enter adds the next item.
+- **Groups and folders** — Drag cards into a group to keep them together. Double-click a folder to open its own canvas. Right-click its icon to choose a built-in symbol or an image.
+- **Layout** — Objects snap to nearby edges and centers. Hold Alt to move freely. Drag over empty space to select several objects and use the selection toolbar to align, distribute or arrange them in a grid. Settings offers light and dark themes and solid or dotted backgrounds.
 
-拖动便签或图片的右下角可调整大小，图片会保持原有比例。单击便签可选中并拖动，双击进入文字编辑和拖选，点击画布空白处退出编辑。其他对象采用固定尺寸，分组、链接和笔记的宽度一致。鼠标靠近边缘中点时显示连线点。分组内便签和图片的宽度不超过分组。调整时按 Esc 取消，双击右下角恢复自动高度，组内卡片也会恢复自动宽度。
+### Map a podcast episode
 
-在「设置」的「画板背景」中可选择纯色或暗点。默认使用暗点，选择会保存在本机。
+![A dark board connecting field recordings, interviews and reading to a podcast episode and its three outputs](docs/images/podcast-studio.png)
 
-### 每日工作安排
+Each folder in *Field Notes* opens a separate board. The arrows show how recordings, interviews and reading feed into episode 08, then branch into editing, artwork and show notes.
 
-把「日历」从左侧工具栏拖到画布或分组，点击日期即可写当天的安排。直接在正文中排版、勾选待办。选中文字后可用工具栏或快捷键设置标题（Ctrl + 2）、加粗（Ctrl + B）、无序列表（Ctrl + Shift + 8）、编号列表（Ctrl + Shift + 7）和待办（Ctrl + Shift + 9）。
+Click or drag **Connect** on the left toolbar. Drag either end onto an object, then pull the middle point to bend the line. It snaps straight near the center. Right-click to change the color, weight, style or direction.
 
-用编辑窗顶部的箭头或 Ctrl + PageUp / PageDown 切换前后两天，按 Esc 或 Ctrl + Enter 返回月历。记录会自动保存在该画板的 `board.json` 中，月历用圆点标出已有安排的日期。同一画板可放多张日历，各自的记录互相独立。
+### Plan a shoot
 
-### 常用操作
+![The daily editor for December 18 with a timed plan and a three-item shot checklist](docs/images/day-plan.png)
 
-| 操作 | 快捷键或手势 |
+Drag **Calendar** onto the board or into a group. Click a date to write and check off tasks in place. A dot marks each day with an entry. Each calendar keeps its own plans, so the shoot schedule and the publishing schedule can share a board.
+
+Use **Ctrl+2** for a heading, **Ctrl+B** for bold, and **Ctrl+Shift+7**, **8** or **9** for numbered lists, bullets or tasks. **Ctrl+PageUp / PageDown** changes the day. **Esc** or **Ctrl+Enter** returns to the month.
+
+## Canvas shortcuts
+
+| Action | Shortcut |
 | --- | --- |
-| 平移画布 | 空格键加拖动，或按住鼠标中键拖动 |
-| 缩放画布 | Ctrl + 滚轮 |
-| 缩放整个界面 | Ctrl + 加号或减号，Ctrl + 0 复原 |
-| 多选 | 按住 Ctrl 或 Shift 点击 |
-| 复制选中项 | Ctrl + D |
-| 撤销、重做 | Ctrl + Z、Ctrl + Shift + Z |
+| Pan / zoom | Space + drag or middle-drag / Ctrl + scroll |
+| Select multiple objects | Drag a box, or Ctrl / Shift + click |
+| Copy and paste a selection | Ctrl+C / Ctrl+V |
+| Duplicate in place with an offset | Ctrl+D |
+| Undo / redo | Ctrl+Z / Ctrl+Shift+Z |
+| Change interface zoom / reset | Ctrl + plus or minus / Ctrl+0 |
 
-## 工作区与备份
+Copying a selection keeps its layout and internal connections. Paste repeatedly or switch boards within the same workspace and app session. While editing text, Ctrl+C and Ctrl+V work on the text.
 
-默认路径为 `./workspace`。相对路径根据程序位置解析，不受启动命令所在目录影响。
+## Local files and backups
 
-| 运行方式 | 默认位置 |
-| --- | --- |
-| 从源码运行，或运行项目中的 `release/win-unpacked/SuperNote.exe` | 项目根目录下的 `workspace/` |
-| 独立存放的便携版或安装版 | `SuperNote.exe` 同级的 `workspace/` |
-
-可在工作台选择其他目录。优先级从高到低为环境变量 `SUPERNOTE_WORKSPACE`、旧变量 `MILA_WORKSPACE`、手动选择的目录、默认目录。选择默认目录后会恢复相对定位。主题、缩放和自选路径保存在系统用户配置目录。默认位置不可写时，应用会提示选择其他目录。
+The default path is `./workspace`, resolved from the application location. Source builds and the repository’s `release/win-unpacked/SuperNote.exe` use the repository root. A standalone portable or installed copy uses the folder beside `SuperNote.exe`.
 
 ```text
 workspace/
-├── workspace.json        工作区索引和最近打开记录
-├── assets/               图片等资源
-├── trash/                回收站
-└── 示例画板/
-    ├── board.json        卡片、连线与视图
-    ├── 会议记录.md       长笔记
-    └── 参考资料/
-        └── board.json    子画板
+├── workspace.json
+├── assets/
+├── trash/
+└── Field journal/
+    ├── board.json
+    ├── Before the first ferry.md
+    └── References/
+        └── board.json
 ```
 
-- 从旧版迁移时，先退出应用。将原工作区完整复制到空的 `workspace/`，或在工作台直接选择原目录。
-- 备份时复制整个工作区，包括图片和子画板。卸载、覆盖安装、清理项目或移动便携版前，请将备份保存在程序目录之外。
-- 请勿在画板打开期间从外部编辑其中的 Markdown 文件，自动保存可能覆盖外部更改。请将无关的文件夹放在画板目录之外，避免它们被移入回收站。
-- 默认工作区由 Git 忽略，构建也不会包含个人笔记。自定义路径建议放在仓库之外。
+Board JSON stores cards, connectors, calendar entries and the view. Long notes are Markdown files. Choose a writable folder in Settings. Location precedence is `SUPERNOTE_WORKSPACE`, legacy `MILA_WORKSPACE`, your chosen folder, then the default. Preferences are stored in the system user profile.
 
-## 测试与打包
+**Back up the entire workspace** outside the application folder before reinstalling, moving or cleaning the project. Close SuperNote before copying or editing files externally. Autosave can overwrite outside changes. Keep unrelated folders out of board directories because cleanup may move them to the trash. The default workspace is excluded from Git and packaged builds. Keep custom workspaces outside the repository.
 
-| 命令 | 用途 |
+## Development
+
+SuperNote uses Electron, React, TypeScript and Zustand. Start with [components](src/components/), [workspace state](src/store/useWorkspace.ts), [path resolution](electron/workspace-path.cjs) and [storage](electron/storage.cjs).
+
+| Command | Result |
 | --- | --- |
-| `npm test` | 检查路径解析、数据存储、画板操作与布局等行为 |
-| `npm run build` | TypeScript 类型检查和 Vite 构建 |
-| `npm run pack:win` | 生成 `release/win-unpacked/`，分发便携版时需复制整个目录 |
-| `npm run dist:win` | 额外生成 `release/SuperNote-Setup-<版本>.exe` 安装包 |
+| `npm test` | Run workspace, storage, board and layout tests |
+| `npm run build` | Type-check and build the renderer |
+| `npm run pack:win` | Build the portable app in `release/win-unpacked/`. Distribute the entire folder. |
+| `npm run dist:win` | Also build `release/SuperNote-Setup-<version>.exe` |
 
-应用使用 Electron、React、TypeScript 和 Zustand。界面组件位于 `src/components/`，画板状态和自动保存位于 `src/store/useWorkspace.ts`，工作区路径与文件读写分别由 `electron/workspace-path.cjs` 和 `electron/storage.cjs` 处理。
+Write commit subjects and bodies in English. Keep both README versions in sync.
 
-## 许可证
-
-[MIT](LICENSE)
+[MIT license](LICENSE)

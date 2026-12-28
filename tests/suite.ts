@@ -300,9 +300,9 @@ test("normalizeBoardDoc repairs older/partial board files", () => {
 
 test("formatSummary describes empty, free and column boards", () => {
   const base = { id: "", title: "", color: "sky" as const, createdAt: 0, updatedAt: 0 };
-  eq(formatSummary({ ...base, columns: 0, cards: 0 }), "空白画布");
-  eq(formatSummary({ ...base, columns: 2, cards: 5 }), "2 个分组 · 5 张卡片");
-  eq(formatSummary({ ...base, columns: 0, cards: 3 }), "3 张卡片 · 自由画布");
+  eq(formatSummary({ ...base, columns: 0, cards: 0 }), "Empty canvas");
+  eq(formatSummary({ ...base, columns: 2, cards: 5 }), "Groups: 2 · Cards: 5");
+  eq(formatSummary({ ...base, columns: 0, cards: 3 }), "Cards: 3 · Free canvas");
 });
 
 /* ------------------------------------------------------------------ */
@@ -734,7 +734,7 @@ test("renaming the current board updates the doc title and can be undone", async
   eq(state().doc?.title, "旧标题");
   eq(state().doc?.root.title, "旧标题");
   state().renameCurrentBoard("   ");
-  eq(state().doc?.title, "未命名画板");
+  eq(state().doc?.title, "Untitled board");
 });
 
 test("applyChange with no actual difference does not pollute history or schedule a save", async () => {
@@ -881,7 +881,7 @@ test("selecting a connector and deleting it is undoable; reverseConnector swaps 
   state().deleteSelection();
   eq(board().connectors ?? [], []);
   eq(state().selection, null);
-  eq(state().toast?.message.includes("已删除连线"), true);
+  eq(state().toast?.message.includes("Connector deleted"), true);
   state().undo();
   eq((board().connectors ?? []).length, 1);
   eq((board().connectors ?? [])[0].id, connectorId);
@@ -1225,7 +1225,7 @@ test("renaming a folder card updates its inner board title and is one undo step"
   eq(state().history.past.length, before + 1);
   state().undo();
   const reverted = board().freeCards[0].card as FolderCard;
-  eq([reverted.title, reverted.board.title], ["新建文件夹", "新建文件夹"]);
+  eq([reverted.title, reverted.board.title], ["New folder", "New folder"]);
   state().redo();
   eq([(board().freeCards[0].card as FolderCard).title, (board().freeCards[0].card as FolderCard).board.title], ["设计资料", "设计资料"]);
 
@@ -1303,7 +1303,7 @@ test("addColumnAt creates a column at the drop point without moving the camera",
   state().addColumnAt(700.2, 300.8);
   const col = board().columns[0];
   eq([col.x, col.y, col.width, col.cards.length], [672.2, 280.8, COLUMN_WIDTH, 0]);
-  eq(col.title, "新分组");
+  eq(col.title, "New group");
   eq(state().selection, { kind: "column", id: col.id });
   eq(state().doc?.view, undefined);
   eq(state().history.past.length, 1);
@@ -1335,7 +1335,7 @@ test("addCardToColumn with an index inserts at that slot (clamped to the list)",
 
   // A folder dropped into a column keeps the neutral tile colour.
   eq((board().columns[0].cards[0] as FolderCard).color, "white");
-  eq(state().toast?.message.includes("已新建文件夹"), true);
+  eq(state().toast?.message.includes("Folder created"), true);
 });
 
 test("addCardToColumn with an image asks for a file; cancelling inserts nothing", async () => {
@@ -1527,9 +1527,9 @@ test("folder icon library: 160 unique built-in icons in 10 categories, plus look
   eq(icons.folderCategoryForIcon("gamepad-2"), "fun");
   eq(icons.folderCategoryForIcon(undefined), "basic");
   eq(icons.folderCategoryForIcon("no-such-icon"), "basic");
-  eq(icons.folderIconLabel("lightbulb"), "点子");
-  eq(icons.folderIconLabel(undefined), "文件夹");
-  eq(icons.folderIconLabel("star", true), "自定义图片");
+  eq(icons.folderIconLabel("lightbulb"), "Idea");
+  eq(icons.folderIconLabel(undefined), "Folder");
+  eq(icons.folderIconLabel("star", true), "Custom image");
   assert(icons.FOLDER_ICON_CATEGORIES.every((c) => c.icons.every((i) => i.label.length > 0)), "every icon needs a label");
 });
 
@@ -2243,6 +2243,26 @@ test("extractDocHeadings parses H1-H4 outline and ignores hashes inside code blo
   eq(estimateReadMinutes(0), 0);
   eq(estimateReadMinutes(120), 1);
   eq(estimateReadMinutes(1140), 3);
+});
+
+test("language changes update labels and creation defaults without rewriting saved content", async () => {
+  await resetWithBoard("个人项目");
+  eq(state().language, "en");
+  eq(createCalendar().title, "Work calendar");
+  const icons = await import("../src/components/FolderIcon");
+  await state().addFreeCardAt("folder", 20, 30);
+  const original = structuredClone(board());
+  try {
+    await state().setLanguage("zh-CN");
+    eq(createCalendar().title, "工作日历");
+    eq(icons.folderIconLabel("lightbulb"), "点子");
+    eq(createColumn().title, "新分组");
+    eq(board(), original);
+  } finally {
+    await state().setLanguage("en");
+  }
+  eq(icons.folderIconLabel("lightbulb"), "Idea");
+  eq(board(), original);
 });
 
 test("calendar: Monday-first grid, local dates, leap day and crossing year boundaries", () => {

@@ -1,3 +1,4 @@
+import { tr, isChinese } from "../lib/i18n";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Check, Folder as FolderIcon, FolderOpen, FolderSync, ImagePlus, Minus, Moon, Plus, Sun, Trash2, X } from "lucide-react";
@@ -48,7 +49,7 @@ function DialogShell({
       }}
     >
       <div className={`dialog ${className}`.trim()} style={{ width }} role="dialog" aria-modal="true">
-        <button type="button" className="dialog-close" aria-label="关闭" onClick={onClose}>
+        <button type="button" className="dialog-close" aria-label={tr("Close", "关闭")} onClick={onClose}>
           <X size={18} />
         </button>
         {children}
@@ -65,8 +66,8 @@ function DialogShell({
 export function ConfirmDialog({
   title,
   message,
-  confirmLabel = "确定",
-  cancelLabel = "取消",
+  confirmLabel = tr("OK", "确定"),
+  cancelLabel = tr("Cancel", "取消"),
   danger = false,
   onConfirm,
   onClose,
@@ -112,8 +113,8 @@ export function RenameDialog({
   title,
   description,
   initial,
-  placeholder = "输入名称…",
-  confirmLabel = "保存名称",
+  placeholder = tr("Enter a name…", "输入名称…"),
+  confirmLabel = tr("Save name", "保存名称"),
   maxLength = 40,
   onConfirm,
   onClose,
@@ -165,7 +166,7 @@ export function RenameDialog({
         />
         <div className="dialog-actions">
           <button type="button" className="btn" onClick={onClose}>
-            取消
+            {tr("Cancel", "取消")}
           </button>
           <button type="button" className="btn primary" disabled={!value.trim()} onClick={submit}>
             {confirmLabel}
@@ -233,14 +234,14 @@ export function FolderIconDialog({
     <DialogShell onClose={onClose} className="folder-icon-dialog" width={756}>
       <div className="folder-icon-body">
         <div className="folder-icon-heading">
-          <h2>给文件夹换个图标</h2>
+          <h2>{tr("Change folder icon", "给文件夹换个图标")}</h2>
           <p className="dialog-desc">
-            160 个内置图标分成 10 大类；也可以选一张自己的图片当图标。名字和里面的内容都不会变。
+            {tr("Choose from 160 icons in 10 categories or use an image. Your folder name and contents stay the same.", "160 个内置图标分成 10 大类；也可以选一张自己的图片当图标。名字和里面的内容都不会变。")}
           </p>
         </div>
         <div className="folder-icon-layout">
-          <nav className="folder-icon-cats" aria-label="图标分类与自定义图片">
-            <div className="folder-icon-cat-list" role="tablist" aria-label="图标分类">
+          <nav className="folder-icon-cats" aria-label={tr("Icon categories and custom images", "图标分类与自定义图片")}>
+            <div className="folder-icon-cat-list" role="tablist" aria-label={tr("Icon categories", "图标分类")}>
               {FOLDER_ICON_CATEGORIES.map((cat) => (
               <button
                 key={cat.id}
@@ -258,12 +259,12 @@ export function FolderIconDialog({
             <div className="folder-custom-zone">
               {initialAsset && (
                 <div className="folder-custom-preview">
-                  {customPreview ? <img src={customPreview} alt="自定义图标预览" draggable={false} /> : <span>自定义图片</span>}
+                  {customPreview ? <img src={customPreview} alt={tr("Custom icon preview", "自定义图标预览")} draggable={false} /> : <span>{tr("Custom image", "自定义图片")}</span>}
                 </div>
               )}
               <button type="button" className="folder-custom-btn" disabled={customBusy} onClick={() => void pickCustomImage()}>
                 <ImagePlus size={15} />
-                <span>{customBusy ? "正在选择…" : initialAsset ? "更换图片…" : "用自定义图片…"}</span>
+                <span>{customBusy ? tr("Choosing…", "正在选择…") : initialAsset ? tr("Replace image…", "更换图片…") : tr("Use an image…", "用自定义图片…")}</span>
               </button>
               {initialAsset && (
                 <button
@@ -275,7 +276,7 @@ export function FolderIconDialog({
                   }}
                 >
                   <Trash2 size={13} />
-                  <span>移除自定义图片</span>
+                  <span>{tr("Remove custom image", "移除自定义图片")}</span>
                 </button>
               )}
             </div>
@@ -283,7 +284,7 @@ export function FolderIconDialog({
           <div className="folder-icon-panel" role="tabpanel" aria-label={category.label}>
             <div className="folder-icon-panel-head">
               <span>{category.label}</span>
-              <small>{category.icons.length} 个图标</small>
+              <small>{category.icons.length} {tr("icons", "个图标")}</small>
             </div>
             <div className="folder-icon-grid">
               {category.icons.map((option) => {
@@ -358,8 +359,8 @@ export function ConnectorStyleControls({
   return (
     <>
       <div className="menu-section">
-        <div className="menu-label">线条粗细</div>
-        <div className="conn-opt-row" role="group" aria-label="线条粗细">
+        <div className="menu-label">{tr("Line weight", "线条粗细")}</div>
+        <div className="conn-opt-row" role="group" aria-label={tr("Line weight", "线条粗细")}>
           {CONNECTOR_WIDTH_OPTIONS.map((option) => {
             const active = Math.abs(currentWidth - option.value) < 0.01;
             return (
@@ -368,7 +369,7 @@ export function ConnectorStyleControls({
                 type="button"
                 className={`conn-opt${active ? " is-active" : ""}`}
                 title={`${option.label} · ${option.value}px`}
-                aria-label={`线条粗细：${option.label}`}
+                aria-label={(isChinese() ? `线条粗细：${option.label}` : `Line weight: ${option.label}`)}
                 aria-pressed={active}
                 onClick={() => onChange({ width: option.value })}
               >
@@ -383,8 +384,8 @@ export function ConnectorStyleControls({
         </div>
       </div>
       <div className="menu-section">
-        <div className="menu-label">线条样式</div>
-        <div className="conn-opt-row" role="group" aria-label="线条样式">
+        <div className="menu-label">{tr("Line style", "线条样式")}</div>
+        <div className="conn-opt-row" role="group" aria-label={tr("Line style", "线条样式")}>
           {CONNECTOR_STYLE_OPTIONS.map((option) => {
             const active = currentStyle === option.id;
             const dash = option.id === "solid" ? undefined : option.id === "dotted" ? "0.1 4.4" : "5 4";
@@ -394,7 +395,7 @@ export function ConnectorStyleControls({
                 type="button"
                 className={`conn-opt${active ? " is-active" : ""}`}
                 title={option.label}
-                aria-label={`线条样式：${option.label}`}
+                aria-label={(isChinese() ? `线条样式：${option.label}` : `Line style: ${option.label}`)}
                 aria-pressed={active}
                 onClick={() => onChange({ lineStyle: option.id })}
               >
@@ -531,6 +532,7 @@ export function ContextMenu({
 
 export function SettingsDialog({ onClose }: { onClose: () => void }) {
   const info = useWorkspace((s) => s.info);
+  const language = useWorkspace((s) => s.language);
   const theme = useWorkspace((s) => s.theme);
   const background = useWorkspace((s) => s.canvasBackground);
   const [choosingDir, setChoosingDir] = useState(false);
@@ -581,17 +583,30 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
     <DialogShell onClose={onClose} className="settings-dialog" width={540}>
       <div className="settings-body">
         <div className="settings-head">
-          <h2>设置</h2>
+          <h2>{tr("Settings", "设置")}</h2>
           {info?.version && <span className="settings-version">SuperNote v{info.version}</span>}
         </div>
 
+        <section className="settings-section settings-row">
+          <div className="settings-label">{tr("Language", "语言")}</div>
+          <div className="settings-segmented" role="group" aria-label={tr("Language", "语言")}>
+            {(["en", "zh-CN"] as const).map(code => (
+              <button key={code} type="button" lang={code} aria-pressed={language === code}
+                className={`settings-seg-btn${language === code ? " is-active" : ""}`}
+                onClick={() => void useWorkspace.getState().setLanguage(code)}>
+                {code === "en" ? "English" : "简体中文"}
+              </button>
+            ))}
+          </div>
+        </section>
+
         <section className="settings-section">
-          <div className="settings-label">本地存储路径</div>
+          <div className="settings-label">{tr("Workspace folder", "本地存储路径")}</div>
           <p className="settings-desc">
-            所有画板、子文件夹、Markdown 笔记（.md）与图片附件均保存在这个本地目录中。
+            {tr("Boards, sub-boards, Markdown files and images are saved here.", "所有画板、子文件夹、Markdown 笔记（.md）与图片附件均保存在这个本地目录中。")}
           </p>
           <div className="settings-path-box" title={info?.workspaceDir ?? ""}>
-            <code>{info?.workspaceDir ?? "正在读取…"}</code>
+            <code>{info?.workspaceDir ?? tr("Loading…", "正在读取…")}</code>
           </div>
           <div className="settings-path-actions">
             <button
@@ -600,7 +615,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
               onClick={() => void window.mila?.workspace.reveal()}
             >
               <FolderOpen size={14} />
-              <span>打开文件夹</span>
+              <span>{tr("Open folder", "打开文件夹")}</span>
             </button>
             <button
               type="button"
@@ -609,7 +624,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
               onClick={() => void chooseStorageDir()}
             >
               <FolderSync size={14} />
-              <span>{choosingDir ? "正在切换…" : "更改存储路径…"}</span>
+              <span>{choosingDir ? tr("Switching…", "正在切换…") : tr("Change folder…", "更改存储路径…")}</span>
             </button>
           </div>
         </section>
@@ -617,17 +632,17 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
         <section className="settings-section">
           <div className="settings-row">
             <div className="settings-row-info">
-              <div className="settings-label">界面外观</div>
-              <div className="settings-desc">在亮色纸面与暗色黑曜石风格间即时切换</div>
+              <div className="settings-label">{tr("Appearance", "界面外观")}</div>
+              <div className="settings-desc">{tr("Choose a light or dark theme", "在亮色纸面与暗色黑曜石风格间即时切换")}</div>
             </div>
-            <div className="settings-segmented" role="group" aria-label="界面外观">
+            <div className="settings-segmented" role="group" aria-label={tr("Appearance", "界面外观")}>
               <button
                 type="button"
                 className={`settings-seg-btn${theme === "light" ? " is-active" : ""}`}
                 onClick={() => pickTheme("light")}
               >
                 <Sun size={14} />
-                <span>亮色</span>
+                <span>{tr("Light", "亮色")}</span>
               </button>
               <button
                 type="button"
@@ -635,7 +650,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
                 onClick={() => pickTheme("dark")}
               >
                 <Moon size={14} />
-                <span>暗色</span>
+                <span>{tr("Dark", "暗色")}</span>
               </button>
             </div>
           </div>
@@ -644,16 +659,16 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
         <section className="settings-section">
           <div className="settings-row">
             <div className="settings-row-info">
-              <div className="settings-label">画板背景</div>
-              <div className="settings-desc">应用到所有画板</div>
+              <div className="settings-label">{tr("Canvas background", "画板背景")}</div>
+              <div className="settings-desc">{tr("Applies to all boards", "应用到所有画板")}</div>
             </div>
-            <div className="settings-segmented" role="group" aria-label="画板背景">
+            <div className="settings-segmented" role="group" aria-label={tr("Canvas background", "画板背景")}>
               {(["solid", "dots"] as const).map((value) => (
                 <button key={value} type="button" aria-pressed={value === background}
                   className={`settings-seg-btn${background === value ? " is-active" : ""}`}
                   onClick={() => useWorkspace.getState().setCanvasBackground(value)}>
                   <span aria-hidden="true" className={`bg-sample ${value}`} />
-                  {value === "solid" ? "纯色" : "暗点"}
+                  {value === "solid" ? tr("Solid", "纯色") : tr("Dots", "暗点")}
                 </button>
               ))}
             </div>
@@ -663,15 +678,15 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
         <section className="settings-section">
           <div className="settings-row">
             <div className="settings-row-info">
-              <div className="settings-label">界面缩放</div>
-              <div className="settings-desc">也可随时使用 Ctrl + / - / 0 快捷调整</div>
+              <div className="settings-label">{tr("Interface zoom", "界面缩放")}</div>
+              <div className="settings-desc">{tr("Ctrl + / − / 0 to zoom or reset", "也可随时使用 Ctrl + / - / 0 快捷调整")}</div>
             </div>
-            <div className="settings-zoom-ctrl" role="group" aria-label="界面缩放">
+            <div className="settings-zoom-ctrl" role="group" aria-label={tr("Interface zoom", "界面缩放")}>
               <button
                 type="button"
                 className="settings-zoom-btn"
-                title="缩小界面 (Ctrl -)"
-                aria-label="缩小界面"
+                title={tr("Zoom out (Ctrl −)", "缩小界面 (Ctrl -)")}
+                aria-label={tr("Zoom out", "缩小界面")}
                 disabled={zoomFactor <= 0.61}
                 onClick={() => updateZoom(zoomFactor - 0.1)}
               >
@@ -680,7 +695,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
               <button
                 type="button"
                 className="settings-zoom-val"
-                title="恢复 100% (Ctrl 0)"
+                title={tr("Reset to 100% (Ctrl 0)", "恢复 100% (Ctrl 0)")}
                 onClick={() => updateZoom(1)}
               >
                 {zoomPct}%
@@ -688,8 +703,8 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
               <button
                 type="button"
                 className="settings-zoom-btn"
-                title="放大界面 (Ctrl +)"
-                aria-label="放大界面"
+                title={tr("Zoom in (Ctrl +)", "放大界面 (Ctrl +)")}
+                aria-label={tr("Zoom in", "放大界面")}
                 disabled={zoomFactor >= 1.79}
                 onClick={() => updateZoom(zoomFactor + 0.1)}
               >

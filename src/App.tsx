@@ -1,3 +1,4 @@
+import { tr, isChinese } from "./lib/i18n";
 import { useEffect } from "react";
 import { useWorkspace } from "./store/useWorkspace";
 import { TitleBar } from "./components/TitleBar";
@@ -17,6 +18,8 @@ function BrandGlyph({ size = 28 }: { size?: number }) {
 }
 
 export default function App() {
+  // Re-render the whole interface on language changes without disturbing board history.
+  useWorkspace((s) => s.language);
   const ready = useWorkspace((s) => s.ready);
   const bootError = useWorkspace((s) => s.bootError);
   const view = useWorkspace((s) => s.view);
@@ -46,7 +49,7 @@ export default function App() {
     });
     const offZoom = window.mila?.window.onZoomChange?.((factor) => {
       const pct = Math.round(factor * 100);
-      useWorkspace.getState().showToast(pct === 100 ? "界面缩放已恢复 100%" : `界面缩放 ${pct}% · Ctrl+0 恢复默认`);
+      useWorkspace.getState().showToast(pct === 100 ? tr("Interface zoom reset to 100%", "界面缩放已恢复 100%") : (isChinese() ? `界面缩放 ${pct}% · Ctrl+0 恢复默认` : `Interface zoom ${pct}% · Ctrl+0 to reset`));
       window.requestAnimationFrame(() => window.dispatchEvent(new Event("mila:layout")));
     });
     return () => {
@@ -65,7 +68,7 @@ export default function App() {
           <BrandGlyph size={28} />
         </div>
         <div className="splash-word">SuperNote</div>
-        <div className="splash-sub">正在打开你的工作空间…</div>
+        <div className="splash-sub">{tr("Opening your workspace…", "正在打开你的工作空间…")}</div>
       </div>
     );
   }
@@ -78,11 +81,11 @@ export default function App() {
         </div>
         <div className="splash-word">SuperNote</div>
         <div className="splash-error">
-          <strong>无法打开工作空间</strong>
+          <strong>{tr("Could not open the workspace", "无法打开工作空间")}</strong>
           <span>{bootError}</span>
         </div>
         <button type="button" className="btn primary" onClick={() => window.location.reload()}>
-          重试
+          {tr("Retry", "重试")}
         </button>
       </div>
     );

@@ -1,3 +1,4 @@
+import { tr } from "../lib/i18n";
 import {
   useCallback,
   useEffect,
@@ -735,7 +736,7 @@ export function ConnectorsLayer({
 
   return (
     <>
-    <svg className="connectors-layer" aria-label="卡片连线">
+    <svg className="connectors-layer" aria-label={tr("Connectors", "卡片连线")}>
       {geometry.map((g) => {
         const connector = connectors.find((c) => c.id === g.id);
         if (!connector) return null;
@@ -781,7 +782,7 @@ export function ConnectorsLayer({
                 onMenu(event, connector);
               }}
             >
-              <title>连线 · 点击选中，按 Delete 删除；右键可改样式、反向或删除；在两端附近按住拖动可改接到别的卡片</title>
+              <title>{tr("Click to select, Delete to remove, or right-click for options. Drag either end to reconnect.", "连线 · 点击选中，按 Delete 删除；右键可改样式、反向或删除；在两端附近按住拖动可改接到别的卡片")}</title>
             </path>
             {(["from", "to"] as const).map((end) => {
               const pt = end === "from" ? g.start : g.end;
@@ -810,7 +811,7 @@ export function ConnectorsLayer({
                     }}
                     onDoubleClick={(event) => event.stopPropagation()}
                   >
-                    <title>{end === "from" ? "按住拖动起点：拉开并重新连接到另一张卡片或边缘" : "按住拖动箭头端：拉开并重新连接到另一张卡片或边缘"}</title>
+                    <title>{end === "from" ? tr("Drag to move the start or attach it to another object", "按住拖动起点：拉开并重新连接到另一张卡片或边缘") : tr("Drag to move the arrow or attach it to another object", "按住拖动箭头端：拉开并重新连接到另一张卡片或边缘")}</title>
                   </circle>
                   {selected && !(end === "from" ? g.fromCenter : g.toCenter) &&
                     <circle className="connector-control-dot" cx={pt.x} cy={pt.y} r="2.6" pointerEvents="none" />}
@@ -874,7 +875,7 @@ export function ConnectorsLayer({
                 const key = (ev: KeyboardEvent) => { if (ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); cancel(); } };
                 window.addEventListener("pointermove", move); window.addEventListener("pointerup", finish);
                 window.addEventListener("pointercancel", cancel); window.addEventListener("keydown", key, true);
-              }}><title>拖动调整弧度，靠近直线时自动吸附</title></circle>
+              }}><title>{tr("Drag to bend. Snaps straight near the center.", "拖动调整弧度，靠近直线时自动吸附")}</title></circle>
             </>}
           </g>
         );
@@ -895,7 +896,7 @@ export function ConnectorsLayer({
               <circle className="connector-center-dot" cx={center.x} cy={center.y} r="3" />
               <circle className="connector-center-hit" cx={center.x} cy={center.y} r="10"
                 onPointerDown={(event: ReactPointerEvent) => onRetargetStart(event, g.id, end)}>
-                <title>{end === "from" ? "拖动起点" : "拖动终点"}</title>
+                <title>{end === "from" ? tr("Drag start", "拖动起点") : tr("Drag end", "拖动终点")}</title>
               </circle>
             </g>;
           })}

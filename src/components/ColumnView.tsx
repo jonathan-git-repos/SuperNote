@@ -1,3 +1,4 @@
+import { tr, isChinese } from "../lib/i18n";
 import { type PointerEvent as ReactPointerEvent } from "react";
 import { Minus, Plus } from "lucide-react";
 import type { Card, Column, ColumnTone } from "../types";
@@ -40,37 +41,37 @@ export function ColumnView({ column, selected, selectedCardId, onDragStart }: Co
       className={`column tone-${column.tone}${column.collapsed ? " is-collapsed" : ""}${selected ? " is-selected" : ""}`}
       data-column-id={column.id}
       {...resize.attributes}
-      aria-label={`分组：${column.title}`}
+      aria-label={(isChinese() ? `分组：${column.title}` : `Group: ${column.title}`)}
     >
 
-      <header className="column-header" onPointerDown={onHeaderPointerDown} title="按住拖动分组；右键设置分组">
+      <header className="column-header" onPointerDown={onHeaderPointerDown} title={tr("Drag to move the group. Right-click for options.", "按住拖动分组；右键设置分组")}>
         <span className="col-dot" />
         <div className="col-heading">
           <Editable
             className="col-title"
             value={column.title}
-            placeholder="分组名称"
+            placeholder={tr("Group name", "分组名称")}
             singleLine
-            ariaLabel="分组名称"
+            ariaLabel={tr("Group name", "分组名称")}
             onFocus={() => st().beginEdit()}
             onBlur={() => st().endEdit()}
             onCommit={(value) =>
               st().applyChange(
                 (board) => {
                   const col = board.columns.find((c) => c.id === column.id);
-                  if (col) col.title = value.trim() || "未命名分组";
+                  if (col) col.title = value.trim() || tr("Untitled group", "未命名分组");
                 },
                 { textEdit: true },
               )
             }
           />
-          {column.cards.length > 0 && <span className="col-count">{column.cards.length} 张卡片</span>}
+          {column.cards.length > 0 && <span className="col-count">{column.cards.length} {tr(column.cards.length === 1 ? "card" : "cards", "张卡片")}</span>}
         </div>
         <button
           type="button"
           className="col-icon-btn col-collapse"
-          title={column.collapsed ? "展开分组" : "折叠分组"}
-          aria-label={column.collapsed ? "展开分组" : "折叠分组"}
+          title={column.collapsed ? tr("Expand group", "展开分组") : tr("Collapse group", "折叠分组")}
+          aria-label={column.collapsed ? tr("Expand group", "展开分组") : tr("Collapse group", "折叠分组")}
           onPointerDown={(event) => event.stopPropagation()}
           onClick={() => st().toggleColumnCollapsed(column.id)}
         >
@@ -89,7 +90,7 @@ export function ColumnView({ column, selected, selectedCardId, onDragStart }: Co
           }
         }}
       >
-        {column.cards.length === 0 && <div className="column-empty">把卡片拖到这里，或双击新建便签</div>}
+        {column.cards.length === 0 && <div className="column-empty">{tr("Drop cards here or double-click to add a sticky note", "把卡片拖到这里，或双击新建便签")}</div>}
         {column.cards.map((card) => (
           <ColumnSlot key={card.id} card={card} columnId={column.id} selected={selectedCardId === card.id} />
         ))}

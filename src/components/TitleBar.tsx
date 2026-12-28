@@ -1,3 +1,5 @@
+import { tr } from "../lib/i18n";
+import { SettingsDialog } from "./Overlays";
 import { useEffect, useState } from "react";
 import {
   ChevronRight,
@@ -61,6 +63,7 @@ function WinCloseIcon() {
 }
 
 export function TitleBar() {
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const view = useWorkspace((s) => s.view);
   const doc = useWorkspace((s) => s.doc);
   const index = useWorkspace((s) => s.index);
@@ -98,14 +101,14 @@ export function TitleBar() {
 
   return (
     <header className="topbar" onDoubleClick={(event) => {
-      if ((event.target as HTMLElement).closest("button, input, [contenteditable]")) return;
+      if ((event.target as HTMLElement).closest("button, input, [contenteditable], .dialog-overlay")) return;
       void window.mila?.window.toggleMaximize();
     }}>
       <div className="topbar-left">
         <button
           type="button"
           className="brand-button"
-          title="回到我的工作台"
+          title={tr("Back to my workspace", "回到我的工作台")}
           onClick={() => void st().goHome()}
         >
           <BrandMark />
@@ -117,25 +120,25 @@ export function TitleBar() {
             <button
               type="button"
               className="topbar-icon-btn"
-              title="回到工作台"
-              aria-label="回到工作台"
+              title={tr("Back to workspace", "回到工作台")}
+              aria-label={tr("Back to workspace", "回到工作台")}
               onClick={() => void st().goHome()}
             >
               <Home size={16} />
             </button>
-            <nav className="breadcrumbs" aria-label="画板层级">
+            <nav className="breadcrumbs" aria-label={tr("Board hierarchy", "画板层级")}>
               {parentCrumbs.length === 0 && (
-                <span className="crumb-static">{index?.name ?? "我的工作空间"}</span>
+                <span className="crumb-static">{index?.name ?? tr("My workspace", "我的工作空间")}</span>
               )}
               {parentCrumbs.map((crumb, i) => (
                 <span key={crumb.id} className="crumb-item">
                   <button
                     type="button"
                     className="crumb-btn"
-                    title="回到这一层"
+                    title={tr("Go to this level", "回到这一层")}
                     onClick={() => navigate(chainIds.slice(0, i + 1))}
                   >
-                    {crumb.title || "未命名画板"}
+                    {crumb.title || tr("Untitled board", "未命名画板")}
                   </button>
                   <ChevronRight size={13} className="crumb-chevron" />
                 </span>
@@ -150,34 +153,34 @@ export function TitleBar() {
           <Editable
             key={`${doc.id}:${boardId}`}
             className="topbar-title"
-            value={currentBoard(doc.root, pathIds).title || "未命名画板"}
-            placeholder="未命名画板"
+            value={currentBoard(doc.root, pathIds).title || tr("Untitled board", "未命名画板")}
+            placeholder={tr("Untitled board", "未命名画板")}
             singleLine
-            ariaLabel="当前画板名称"
+            ariaLabel={tr("Current board name", "当前画板名称")}
             onFocus={() => st().beginEdit()}
             onBlur={() => st().endEdit()}
             onCommit={(value) => st().renameCurrentBoard(value)}
           />
         ) : (
-          <span className="topbar-home-title">我的工作台</span>
+          <span className="topbar-home-title">{tr("Workspace", "我的工作台")}</span>
         )}
       </div>
 
       <div className="topbar-right">
         {view === "board" && (
           <>
-            <span className={`save-state ${saveStatus}`} title="画板会自动保存到本地工作区">
+            <span className={`save-state ${saveStatus}`} title={tr("Boards are saved locally", "画板会自动保存到本地工作区")}>
               {saveStatus === "saved" && <span className="save-dot" aria-hidden="true" />}
               {saveStatus === "saving" && <RefreshCw size={12} className="spin" />}
               {saveStatus === "error" && <CircleAlert size={13} />}
-              <span>{saveStatus === "saved" ? "已保存" : saveStatus === "saving" ? "保存中" : "保存失败"}</span>
+              <span>{saveStatus === "saved" ? tr("Saved", "已保存") : saveStatus === "saving" ? tr("Saving", "保存中") : tr("Save failed", "保存失败")}</span>
             </span>
             <span className="topbar-divider" />
             <button
               type="button"
               className="topbar-icon-btn"
-              title="撤销 (Ctrl+Z)"
-              aria-label="撤销"
+              title={tr("Undo (Ctrl+Z)", "撤销 (Ctrl+Z)")}
+              aria-label={tr("Undo", "撤销")}
               disabled={!canUndo}
               onClick={() => st().undo()}
             >
@@ -186,8 +189,8 @@ export function TitleBar() {
             <button
               type="button"
               className="topbar-icon-btn"
-              title="重做 (Ctrl+Shift+Z)"
-              aria-label="重做"
+              title={tr("Redo (Ctrl+Shift+Z)", "重做 (Ctrl+Shift+Z)")}
+              aria-label={tr("Redo", "重做")}
               disabled={!canRedo}
               onClick={() => st().redo()}
             >
@@ -196,41 +199,47 @@ export function TitleBar() {
           </>
         )}
         {view === "home" && (
+          <button type="button" className="topbar-text-btn" onClick={() => setSettingsOpen(true)}>
+            {tr("Settings", "设置")}
+          </button>
+        )}
+        {settingsOpen && <SettingsDialog onClose={() => setSettingsOpen(false)} />}
+        {view === "home" && (
           <button
             type="button"
             className="topbar-text-btn"
-            title="打开工作区文件夹"
+            title={tr("Open workspace folder", "打开工作区文件夹")}
             onClick={() => void window.mila?.workspace.reveal()}
           >
             <FolderOpen size={15} />
-            <span>打开数据文件夹</span>
+            <span>{tr("Open data folder", "打开数据文件夹")}</span>
           </button>
         )}
         <span className="topbar-divider" />
         <button
           type="button"
           className="topbar-icon-btn"
-          title={theme === "dark" ? "切换到亮色模式" : "切换到暗色模式"}
-          aria-label={theme === "dark" ? "切换到亮色模式" : "切换到暗色模式"}
+          title={theme === "dark" ? tr("Switch to light mode", "切换到亮色模式") : tr("Switch to dark mode", "切换到暗色模式")}
+          aria-label={theme === "dark" ? tr("Switch to light mode", "切换到亮色模式") : tr("Switch to dark mode", "切换到暗色模式")}
           onClick={() => st().toggleTheme()}
         >
           {theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
         </button>
         <span className="topbar-divider" />
         <div className="window-controls">
-          <button type="button" className="window-btn" title="最小化" aria-label="最小化" onClick={() => void window.mila?.window.minimize()}>
+          <button type="button" className="window-btn" title={tr("Minimize", "最小化")} aria-label={tr("Minimize", "最小化")} onClick={() => void window.mila?.window.minimize()}>
             <WinMinIcon />
           </button>
           <button
             type="button"
             className="window-btn"
-            title={maximized ? "还原" : "最大化"}
-            aria-label={maximized ? "还原" : "最大化"}
+            title={maximized ? tr("Restore", "还原") : tr("Maximize", "最大化")}
+            aria-label={maximized ? tr("Restore", "还原") : tr("Maximize", "最大化")}
             onClick={() => void window.mila?.window.toggleMaximize()}
           >
             <WinMaxIcon maximized={maximized} />
           </button>
-          <button type="button" className="window-btn close" title="关闭" aria-label="关闭" onClick={() => void window.mila?.window.close()}>
+          <button type="button" className="window-btn close" title={tr("Close", "关闭")} aria-label={tr("Close", "关闭")} onClick={() => void window.mila?.window.close()}>
             <WinCloseIcon />
           </button>
         </div>

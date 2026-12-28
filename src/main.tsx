@@ -1,6 +1,7 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import App from "./App";
+import { applyLanguage, isChinese } from "./lib/i18n";
 import "@fontsource-variable/inter/opsz.css";
 import "@fontsource-variable/inter/opsz-italic.css";
 import "@fontsource-variable/newsreader/opsz.css";
@@ -20,6 +21,7 @@ try {
   document.documentElement.dataset.theme = "light";
 }
 
+applyLanguage(isChinese() ? "zh-CN" : "en");
 createRoot(document.getElementById("root") as HTMLElement).render(
   <StrictMode>
     <App />

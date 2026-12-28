@@ -1,3 +1,4 @@
+import { tr, isChinese } from "../lib/i18n";
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import {
   ArrowLeftRight,
@@ -134,46 +135,46 @@ export function BoardView() {
     const items: MenuItemDef[] = [];
     if (card.type === "doc") {
       items.push({
-        label: "打开笔记页面",
+        label: tr("Open note", "打开笔记页面"),
         icon: <FileText size={15} />,
         onClick: () => st().openDoc(card.id),
       });
     }
     if (card.type === "folder") {
       items.push({
-        label: "打开文件夹画板",
+        label: tr("Open sub-board", "打开文件夹画板"),
         icon: <FolderOpen size={15} />,
         onClick: () => st().enterFolder(card.id),
       });
       items.push({
-        label: "重命名文件夹…",
+        label: tr("Rename folder…", "重命名文件夹…"),
         icon: <Pencil size={15} />,
         onClick: () => setRenameFolder({ cardId: card.id, columnId, initial: card.title }),
       });
       items.push({
-        label: "更换图标…",
+        label: tr("Change icon…", "更换图标…"),
         icon: <Shapes size={15} />,
         onClick: () => setIconFolder({ cardId: card.id, columnId, initial: card.icon, initialAsset: card.iconAsset }),
       });
     }
     if (card.type === "link") {
       items.push({
-        label: "打开链接",
+        label: tr("Open link", "打开链接"),
         icon: <ExternalLink size={15} />,
         onClick: () => {
           const normalized = normalizeUrl(card.url);
           if (normalized) void window.mila?.shell.openExternal(normalized);
-          else st().showToast("这张卡片还没有有效的链接");
+          else st().showToast(tr("Add a valid URL first", "这张卡片还没有有效的链接"));
         },
       });
       items.push({
-        label: card.asset ? "更换图片…" : "添加图片…",
+        label: card.asset ? tr("Replace image…", "更换图片…") : tr("Add image…", "添加图片…"),
         icon: <ImageIcon size={15} />,
         onClick: () => void st().chooseImageForCard(card.id, columnId),
       });
       if (card.asset) {
         items.push({
-          label: "移除图片",
+          label: tr("Remove image", "移除图片"),
           icon: <Trash2 size={15} />,
           onClick: () =>
             st().updateCard(card.id, columnId, (c) => {
@@ -185,13 +186,13 @@ export function BoardView() {
     if (card.type === "image") {
       const hasCaption = Boolean(card.caption.trim());
       items.push({
-        label: hasCaption ? "编辑说明 (Caption)" : "添加说明 (Caption)",
+        label: hasCaption ? tr("Edit caption", "编辑说明 (Caption)") : tr("Add caption", "添加说明 (Caption)"),
         icon: <Pencil size={15} />,
         onClick: () => st().requestFocus(card.id, "caption"),
       });
       if (hasCaption) {
         items.push({
-          label: "移除说明",
+          label: tr("Remove caption", "移除说明"),
           icon: <Trash2 size={15} />,
           onClick: () =>
             st().updateCard(card.id, columnId, (c) => {
@@ -200,18 +201,18 @@ export function BoardView() {
         });
       }
       items.push({
-        label: "更换图片…",
+        label: tr("Replace image…", "更换图片…"),
         icon: <ImageIcon size={15} />,
         onClick: () => void st().chooseImageForCard(card.id, columnId),
       });
     }
     items.push({
-      label: isFolder ? "复制文件夹" : "复制卡片",
+      label: isFolder ? tr("Duplicate folder", "复制文件夹") : tr("Duplicate card", "复制卡片"),
       icon: <Copy size={15} />,
       onClick: () => st().duplicateCard(card.id, columnId),
     });
     items.push({
-      label: isFolder ? "删除文件夹" : "删除卡片",
+      label: isFolder ? tr("Delete folder", "删除文件夹") : tr("Delete card", "删除卡片"),
       icon: <Trash2 size={15} />,
       danger: true,
       onClick: () => {
@@ -224,7 +225,7 @@ export function BoardView() {
         x={menu?.x ?? 0}
         y={menu?.y ?? 0}
         colorGroup={{
-          title: isFolder ? "文件夹颜色" : "卡片颜色",
+          title: isFolder ? tr("Folder color", "文件夹颜色") : tr("Card color", "卡片颜色"),
           options: CARD_COLORS,
           current: card.color,
           onPick: (id) =>
@@ -250,7 +251,7 @@ export function BoardView() {
           x={menu.x}
           y={menu.y}
           colorGroup={{
-            title: `批量配色（${multiCount} 项）`,
+            title: (isChinese() ? `批量配色（${multiCount} 项）` : `Color selection (${multiCount})`),
             options: CARD_COLORS,
             current: "",
             onPick: (id) => st().batchSetColor(id as CardColor),
@@ -258,27 +259,27 @@ export function BoardView() {
           onClose={() => setMenu(null)}
           items={[
             {
-              label: "并排等距排列（横向）",
+              label: tr("Arrange in a row", "并排等距排列（横向）"),
               icon: <Columns2 size={15} />,
               onClick: () => window.dispatchEvent(new CustomEvent("mila:arrange", { detail: "row" })),
             },
             {
-              label: "并列等距排列（纵向）",
+              label: tr("Arrange in a column", "并列等距排列（纵向）"),
               icon: <Rows2 size={15} />,
               onClick: () => window.dispatchEvent(new CustomEvent("mila:arrange", { detail: "column" })),
             },
             {
-              label: "网格整齐排列",
+              label: tr("Arrange in a grid", "网格整齐排列"),
               icon: <LayoutGrid size={15} />,
               onClick: () => window.dispatchEvent(new CustomEvent("mila:arrange", { detail: "grid" })),
             },
             {
-              label: `批量复制 ${multiCount} 项`,
+              label: (isChinese() ? `批量复制 ${multiCount} 项` : `Duplicate selection (${multiCount})`),
               icon: <Copy size={15} />,
               onClick: () => st().batchDuplicate(),
             },
             {
-              label: `删除选中的 ${multiCount} 项`,
+              label: (isChinese() ? `删除选中的 ${multiCount} 项` : `Delete selection (${multiCount})`),
               icon: <Trash2 size={15} />,
               danger: true,
               onClick: () => st().deleteSelection(),
@@ -293,7 +294,7 @@ export function BoardView() {
           y={menu.y}
           className="connector-menu"
           colorGroup={{
-            title: "线条颜色",
+            title: tr("Line color", "线条颜色"),
             options: CONNECTOR_COLOR_OPTIONS,
             current: menuConnector.color ?? "default",
             keepOpen: true,
@@ -308,12 +309,12 @@ export function BoardView() {
           }
           items={[
             {
-              label: "反向连线",
+              label: tr("Reverse direction", "反向连线"),
               icon: <ArrowLeftRight size={15} />,
               onClick: () => st().reverseConnector(menuConnector.id),
             },
             {
-              label: "删除连线",
+              label: tr("Delete connector", "删除连线"),
               icon: <Trash2 size={15} />,
               danger: true,
               onClick: () => {
@@ -331,7 +332,7 @@ export function BoardView() {
           x={menu.x}
           y={menu.y}
           colorGroup={{
-            title: "分组色调",
+            title: tr("Group color", "分组色调"),
             options: COLUMN_TONES,
             current: menuColumn.tone,
             onPick: (id) =>
@@ -342,12 +343,12 @@ export function BoardView() {
           }}
           items={[
             {
-              label: menuColumn.collapsed ? "展开分组" : "折叠分组",
+              label: menuColumn.collapsed ? tr("Expand group", "展开分组") : tr("Collapse group", "折叠分组"),
               icon: <Pencil size={15} />,
               onClick: () => st().toggleColumnCollapsed(menuColumn.id),
             },
             {
-              label: "删除分组",
+              label: tr("Delete group", "删除分组"),
               icon: <Trash2 size={15} />,
               danger: true,
               onClick: () => {
@@ -371,30 +372,30 @@ export function BoardView() {
               c.icon = icon;
               delete c.iconAsset; // a built-in icon replaces any custom image
             });
-            st().showToast(`已换成「${folderIconLabel(icon)}」图标`);
+            st().showToast((isChinese() ? `已换成「${folderIconLabel(icon)}」图标` : `Icon changed to ${folderIconLabel(icon)}`));
           }}
           onPickImage={(asset) => {
             st().updateCard(iconFolder.cardId, iconFolder.columnId, (c) => {
               if (c.type === "folder") c.iconAsset = asset; // built-in icon stays as fallback
             });
-            st().showToast(`已把这张图片设为文件夹图标`);
+            st().showToast(tr("Folder icon updated", "已把这张图片设为文件夹图标"));
           }}
           onRemoveImage={() => {
             st().updateCard(iconFolder.cardId, iconFolder.columnId, (c) => {
               if (c.type === "folder") delete c.iconAsset;
             });
-            st().showToast("已移除自定义图标");
+            st().showToast(tr("Custom icon removed", "已移除自定义图标"));
           }}
         />
       )}
 
       {renameFolder && (
         <RenameDialog
-          title="重命名文件夹画板"
-          description="只会修改文件夹图标旁边的名字，里面的内容不受影响。之后也可以双击进入它。"
+          title={tr("Rename folder", "重命名文件夹画板")}
+          description={tr("Only the folder name changes. Double-click its icon to open the board inside.", "只会修改文件夹图标旁边的名字，里面的内容不受影响。之后也可以双击进入它。")}
           initial={renameFolder.initial}
-          placeholder="文件夹名称"
-          confirmLabel="保存名称"
+          placeholder={tr("Folder name", "文件夹名称")}
+          confirmLabel={tr("Save name", "保存名称")}
           maxLength={32}
           onClose={() => setRenameFolder(null)}
           onConfirm={(value) => {
@@ -404,7 +405,7 @@ export function BoardView() {
                 c.board.title = value;
               }
             });
-            st().showToast(`已重命名为「${value}」`);
+            st().showToast((isChinese() ? `已重命名为「${value}」` : `Renamed to “${value}”`));
           }}
         />
       )}
