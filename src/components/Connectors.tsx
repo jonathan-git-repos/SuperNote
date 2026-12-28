@@ -381,11 +381,15 @@ function sameGeometry(a: ConnectorGeometry[], b: ConnectorGeometry[]): boolean {
   return true;
 }
 
+interface ConnectorBounds extends RectBox {
+  caption?: RectBox;
+}
+
 export function layoutConnectors(canvas: HTMLElement, connectors: Connector[], zoom: number): ConnectorGeometry[] {
   const cRect = canvas.getBoundingClientRect();
   const measured: Connection[] = [];
   const centers = new Map<string, {
-    from: Point; to: Point; fromRect?: RectBox; toRect?: RectBox; connector: Connector; width: number;
+    from: Point; to: Point; fromRect?: ConnectorBounds; toRect?: ConnectorBounds; connector: Connector; width: number;
   }>();
   for (const connector of connectors) {
     const fromEl = findEndpointElement(canvas, connector.from);
@@ -411,9 +415,13 @@ export function layoutConnectors(canvas: HTMLElement, connectors: Connector[], z
     const relativeRect = (rect: DOMRect): RectBox => ({
       left: rect.left - cRect.left, top: rect.top - cRect.top, width: rect.width, height: rect.height,
     });
+    const bounds = (el: HTMLElement, rect: DOMRect): ConnectorBounds => {
+      const caption = isFreeFolderCard(el) ? el.querySelector(".folder-text")?.getBoundingClientRect() : null;
+      return caption?.height ? { ...relativeRect(rect), caption: relativeRect(caption) } : relativeRect(rect);
+    };
     centers.set(connector.id, {
-      from: fromCenter, to: toCenter, fromRect: fr ? relativeRect(fr) : undefined,
-      toRect: tr ? relativeRect(tr) : undefined, connector, width,
+      from: fromCenter, to: toCenter, fromRect: fr ? bounds(fromEl!, fr) : undefined,
+      toRect: tr ? bounds(toEl!, tr) : undefined, connector, width,
     });
     measured.push({ connector, a, b, width });
   }
@@ -426,7 +434,7 @@ export function layoutConnectors(canvas: HTMLElement, connectors: Connector[], z
     const inferredBend = (g.mid.x - (from.x + to.x) / 2) * -dy / length
       + (g.mid.y - (from.y + to.y) / 2) * dx / length;
     const bend = connector.bend === undefined ? inferredBend : connector.bend * zoom;
-    const curve = clippedQuadraticConnector(from, to, bend, fromRect, toRect, width);
+    const curve = clippedQuadraticConnector(from, to, bend, fromRect, toRect, width, CONNECTOR_GAP * zoom);
     return { ...g, ...curve, fromCenter: fromRect ? from : undefined, toCenter: toRect ? to : undefined };
   });
 }
@@ -544,8 +552,9 @@ function segmentPath(segment: QuadraticSegment): string {
   return `M ${r(start.x)} ${r(start.y)} Q ${r(control.x)} ${r(control.y)} ${r(end.x)} ${r(end.y)}`;
 }
 
-/** First point where a quadratic leaving an object exits its rectangular bounds. */
-function firstExit(start: Point, control: Point, end: Point, box: RectBox): number {
+/** Last point inside an object or a detached caption, including curved re-entry. */
+function lastInside(start: Point, control: Point, end: Point, rect: RectBox, gap = 0): number {
+  const box = { left: rect.left-gap, top: rect.top-gap, width: rect.width+2*gap, height: rect.height+2*gap };
   const roots = [0, 1];
   const solve = (p: number, q: number, s: number, boundary: number) => {
     const a = p - 2*q + s, b = 2*(q-p), c = p-boundary;
@@ -563,25 +572,34 @@ function firstExit(start: Point, control: Point, end: Point, box: RectBox): numb
   solve(start.y, control.y, end.y, box.top);
   solve(start.y, control.y, end.y, box.top + box.height);
   const ordered = roots.filter((t) => Number.isFinite(t) && t >= 0 && t <= 1).sort((a, b) => a-b);
-  for (let i = 0; i < ordered.length - 1; i++) {
+  for (let i = ordered.length - 2; i >= 0; i--) {
     if (ordered[i+1] - ordered[i] < 1e-9) continue;
     const p = quadraticAt(start, control, end, (ordered[i] + ordered[i+1]) / 2);
-    if (p.x < box.left || p.x > box.left + box.width || p.y < box.top || p.y > box.top + box.height) {
-      return ordered[i];
+    if (p.x >= box.left && p.x <= box.left + box.width && p.y >= box.top && p.y <= box.top + box.height) {
+      return ordered[i+1];
     }
   }
-  return 1;
+  return 0;
 }
 
 /** Split one quadratic at the two object boundaries, preserving its tangent and curvature. */
 export function clippedQuadraticConnector(from: Point, to: Point, bend: number,
-  fromRect?: RectBox, toRect?: RectBox, width = DEFAULT_CONNECTOR_WIDTH) {
+  fromRect?: ConnectorBounds, toRect?: ConnectorBounds, width = DEFAULT_CONNECTOR_WIDTH, gap = CONNECTOR_GAP) {
   const control = curveControlPoint(from, to, bend);
-  const begin = fromRect ? firstExit(from, control, to, fromRect) : 0;
-  const finish = toRect ? 1 - firstExit(to, control, from, toRect) : 1;
+  const trim = (a: Point, b: Point, box?: ConnectorBounds) => {
+    if (!box) return { edge: 0, padded: 0, guide: false };
+    const exit = (padding: number) => Math.max(lastInside(a, control, b, box, padding),
+      box.caption ? lastInside(a, control, b, box.caption, padding) : 0);
+    return { edge: exit(0), padded: exit(gap), guide: !box.caption || !lastInside(a, control, b, box.caption) };
+  };
+  const source = trim(from, to, fromRect), target = trim(to, from, toRect);
+  // Leave room for the arrow and bend handle even between closely spaced cards.
+  const allowance = Math.max(0, 1 - source.edge - target.edge) * .22;
+  const begin = Math.min(source.padded, source.edge + allowance);
+  const finish = 1 - Math.min(target.padded, target.edge + allowance);
   const mid = quadraticAt(from, control, to, begin < finish ? (begin+finish)/2 : .5);
-  const fromGuide = fromRect ? segmentPath(quadraticSegment(from, control, to, 0, begin)) : undefined;
-  const toGuide = toRect ? segmentPath(quadraticSegment(from, control, to, finish, 1)) : undefined;
+  const fromGuide = source.guide ? segmentPath(quadraticSegment(from, control, to, 0, begin)) : undefined;
+  const toGuide = target.guide ? segmentPath(quadraticSegment(from, control, to, finish, 1)) : undefined;
   if (begin >= finish - 1e-7) {
     return { d: "", arrow: "", start: mid, end: mid, mid, fromGuide: undefined, toGuide: undefined };
   }

@@ -1019,6 +1019,19 @@ test("automatic attachment follows the other endpoint around the entire object b
   eq(anchorTowardRect(rect, { x: 200, y: -80 }, 0, { x: 100, y: 20 }).point, { x: 120, y: 0 });
 });
 
+test("connector clearance respects folder captions in both directions and leaves free ends alone", async () => {
+  const { clippedQuadraticConnector, CONNECTOR_GAP } = await import("../src/components/Connectors");
+  const a = { x: 50, y: 50 }, b = { x: 50, y: 350 };
+  const top = { left: 0, top: 0, width: 100, height: 100, caption: { left: -20, top: 110, width: 140, height: 40 } };
+  const bottom = { left: 0, top: 300, width: 100, height: 100 };
+  const down = clippedQuadraticConnector(a, b, 0, top, bottom);
+  const up = clippedQuadraticConnector(b, a, 0, bottom, top);
+  for (const p of [down.start, up.end]) assert(Math.abs(p.y - 150 - CONNECTOR_GAP) < .001, "caption clearance");
+  for (const p of [up.start, down.end]) assert(Math.abs(p.y - 300 + CONNECTOR_GAP) < .001, "tile clearance");
+  assert(!down.fromGuide && !up.toGuide, "selection guides must not cross text");
+  eq(clippedQuadraticConnector(a, b, 0, top).end, b);
+});
+
 test("visible line and faded guides remain portions of the same quadratic", async () => {
   const { clippedQuadraticConnector } = await import("../src/components/Connectors");
   const a = { x: 150, y: 140 }, b = { x: 462, y: 140 };
