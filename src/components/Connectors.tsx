@@ -354,6 +354,8 @@ interface ConnectorGeometry {
   mid: Point;
   fromCenter?: Point;
   toCenter?: Point;
+  fromGuide?: string;
+  toGuide?: string;
 }
 
 function samePoint(a: Point, b: Point): boolean {
@@ -367,6 +369,7 @@ function sameGeometry(a: ConnectorGeometry[], b: ConnectorGeometry[]): boolean {
       a[i].id !== b[i].id ||
       a[i].d !== b[i].d ||
       a[i].arrow !== b[i].arrow ||
+      a[i].fromGuide !== b[i].fromGuide || a[i].toGuide !== b[i].toGuide ||
       !samePoint(a[i].start, b[i].start) ||
       !samePoint(a[i].end, b[i].end) ||
       (a[i].fromCenter && b[i].fromCenter ? !samePoint(a[i].fromCenter!, b[i].fromCenter!) : !!a[i].fromCenter !== !!b[i].fromCenter) ||
@@ -381,7 +384,9 @@ function sameGeometry(a: ConnectorGeometry[], b: ConnectorGeometry[]): boolean {
 export function layoutConnectors(canvas: HTMLElement, connectors: Connector[], zoom: number): ConnectorGeometry[] {
   const cRect = canvas.getBoundingClientRect();
   const measured: Connection[] = [];
-  const centers = new Map<string, { from?: Point; to?: Point }>();
+  const centers = new Map<string, {
+    from: Point; to: Point; fromRect?: RectBox; toRect?: RectBox; connector: Connector; width: number;
+  }>();
   for (const connector of connectors) {
     const fromEl = findEndpointElement(canvas, connector.from);
     const toEl = findEndpointElement(canvas, connector.to);
@@ -394,7 +399,6 @@ export function layoutConnectors(canvas: HTMLElement, connectors: Connector[], z
     const world = (p: Point): Point => ({ x: cam.x + p.x * zoom, y: cam.y + p.y * zoom });
     const fromCenter = fromEl ? connectorCenter(fromEl, cRect) : world(connector.fromPoint!);
     const toCenter = toEl ? connectorCenter(toEl, cRect) : world(connector.toPoint!);
-    centers.set(connector.id, { from: fr ? fromCenter : undefined, to: tr ? toCenter : undefined });
     // Aim curved lines toward their control point so a large arch can leave
     // through the top (or bottom) of both objects instead of crossing them.
     const control = connector.bend === undefined
@@ -404,11 +408,27 @@ export function layoutConnectors(canvas: HTMLElement, connectors: Connector[], z
     const b = toEl ? anchorTowardCard(toEl, control ?? fromCenter, cRect)
       : { point: toCenter, normal: { x: -1, y: 0 }, span: 1 };
     const width = connectorWidth(connector.width, zoom);
+    const relativeRect = (rect: DOMRect): RectBox => ({
+      left: rect.left - cRect.left, top: rect.top - cRect.top, width: rect.width, height: rect.height,
+    });
+    centers.set(connector.id, {
+      from: fromCenter, to: toCenter, fromRect: fr ? relativeRect(fr) : undefined,
+      toRect: tr ? relativeRect(tr) : undefined, connector, width,
+    });
     measured.push({ connector, a, b, width });
   }
-  return routeConnections(measured, zoom).map((g) => ({
-    ...g, fromCenter: centers.get(g.id)?.from, toCenter: centers.get(g.id)?.to,
-  }));
+  return routeConnections(measured, zoom).map((g) => {
+    const record = centers.get(g.id)!;
+    const { from, to, fromRect, toRect, connector, width } = record;
+    const dx = to.x - from.x, dy = to.y - from.y;
+    const length = Math.max(1, Math.hypot(dx, dy));
+    // Keep the approximate appearance of old lines that predate editable bend.
+    const inferredBend = (g.mid.x - (from.x + to.x) / 2) * -dy / length
+      + (g.mid.y - (from.y + to.y) / 2) * dx / length;
+    const bend = connector.bend === undefined ? inferredBend : connector.bend * zoom;
+    const curve = clippedQuadraticConnector(from, to, bend, fromRect, toRect, width);
+    return { ...g, ...curve, fromCenter: fromRect ? from : undefined, toCenter: toRect ? to : undefined };
+  });
 }
 
 // A same-side cubic advances by u = 3t² - 2t³ along its edge. At that
@@ -502,6 +522,92 @@ export function customConnectorCurve(a: Point, b: Point, bend: number, width: nu
   };
 }
 
+interface QuadraticSegment { start: Point; control: Point; end: Point }
+
+function quadraticAt(start: Point, control: Point, end: Point, t: number): Point {
+  const u = 1 - t;
+  return { x: u*u*start.x + 2*u*t*control.x + t*t*end.x,
+    y: u*u*start.y + 2*u*t*control.y + t*t*end.y };
+}
+
+function quadraticSegment(start: Point, control: Point, end: Point, a: number, b: number): QuadraticSegment {
+  const first = quadraticAt(start, control, end, a), last = quadraticAt(start, control, end, b);
+  return {
+    start: first, end: last,
+    control: { x: first.x + (b-a) * ((1-a)*(control.x-start.x) + a*(end.x-control.x)),
+      y: first.y + (b-a) * ((1-a)*(control.y-start.y) + a*(end.y-control.y)) },
+  };
+}
+
+function segmentPath(segment: QuadraticSegment): string {
+  const { start, control, end } = segment;
+  return `M ${r(start.x)} ${r(start.y)} Q ${r(control.x)} ${r(control.y)} ${r(end.x)} ${r(end.y)}`;
+}
+
+/** First point where a quadratic leaving an object exits its rectangular bounds. */
+function firstExit(start: Point, control: Point, end: Point, box: RectBox): number {
+  const roots = [0, 1];
+  const solve = (p: number, q: number, s: number, boundary: number) => {
+    const a = p - 2*q + s, b = 2*(q-p), c = p-boundary;
+    if (Math.abs(a) < 1e-9) {
+      if (Math.abs(b) > 1e-9) roots.push(-c/b);
+      return;
+    }
+    const discriminant = b*b - 4*a*c;
+    if (discriminant < 0) return;
+    const delta = Math.sqrt(discriminant);
+    roots.push((-b-delta)/(2*a), (-b+delta)/(2*a));
+  };
+  solve(start.x, control.x, end.x, box.left);
+  solve(start.x, control.x, end.x, box.left + box.width);
+  solve(start.y, control.y, end.y, box.top);
+  solve(start.y, control.y, end.y, box.top + box.height);
+  const ordered = roots.filter((t) => Number.isFinite(t) && t >= 0 && t <= 1).sort((a, b) => a-b);
+  for (let i = 0; i < ordered.length - 1; i++) {
+    if (ordered[i+1] - ordered[i] < 1e-9) continue;
+    const p = quadraticAt(start, control, end, (ordered[i] + ordered[i+1]) / 2);
+    if (p.x < box.left || p.x > box.left + box.width || p.y < box.top || p.y > box.top + box.height) {
+      return ordered[i];
+    }
+  }
+  return 1;
+}
+
+/** Split one quadratic at the two object boundaries, preserving its tangent and curvature. */
+export function clippedQuadraticConnector(from: Point, to: Point, bend: number,
+  fromRect?: RectBox, toRect?: RectBox, width = DEFAULT_CONNECTOR_WIDTH) {
+  const control = curveControlPoint(from, to, bend);
+  const begin = fromRect ? firstExit(from, control, to, fromRect) : 0;
+  const finish = toRect ? 1 - firstExit(to, control, from, toRect) : 1;
+  const mid = quadraticAt(from, control, to, begin < finish ? (begin+finish)/2 : .5);
+  const fromGuide = fromRect ? segmentPath(quadraticSegment(from, control, to, 0, begin)) : undefined;
+  const toGuide = toRect ? segmentPath(quadraticSegment(from, control, to, finish, 1)) : undefined;
+  if (begin >= finish - 1e-7) {
+    return { d: "", arrow: "", start: mid, end: mid, mid, fromGuide: undefined, toGuide: undefined };
+  }
+  const start = quadraticAt(from, control, to, begin), end = quadraticAt(from, control, to, finish);
+  const tangent = { x: (1-finish)*(control.x-from.x) + finish*(to.x-control.x),
+    y: (1-finish)*(control.y-from.y) + finish*(to.y-control.y) };
+  const length = Math.max(1e-9, Math.hypot(tangent.x, tangent.y));
+  const ux = tangent.x / length, uy = tangent.y / length;
+  const back = Math.min(7 * Math.sqrt(width / DEFAULT_CONNECTOR_WIDTH), Math.hypot(end.x-start.x, end.y-start.y)*.45);
+  const half = back * .47;
+  const bx = end.x - ux*back, by = end.y - uy*back;
+  // Leave the line just behind the arrow tip, still on the same quadratic.
+  let low = begin, high = finish;
+  for (let i = 0; i < 24; i++) {
+    const t = (low+high)/2, p = quadraticAt(from, control, to, t);
+    if (Math.hypot(end.x-p.x, end.y-p.y) > back*.9) low = t;
+    else high = t;
+  }
+  const lineEnd = (low+high)/2;
+  return {
+    d: segmentPath(quadraticSegment(from, control, to, begin, lineEnd)),
+    arrow: `M ${r(end.x)} ${r(end.y)} L ${r(bx-uy*half)} ${r(by+ux*half)} L ${r(bx+uy*half)} ${r(by-ux*half)} Z`,
+    start, end, mid, fromGuide, toGuide,
+  };
+}
+
 /** Update the visible geometry during a pointer gesture without writing history. */
 function paintConnectorGeometry(canvas: HTMLElement, geometry: ConnectorGeometry[]): void {
   for (const g of geometry) {
@@ -520,9 +626,9 @@ function paintConnectorGeometry(canvas: HTMLElement, geometry: ConnectorGeometry
       circle.setAttribute("cx", String(g.mid.x)); circle.setAttribute("cy", String(g.mid.y));
     });
     const guides = canvas.querySelector<SVGGElement>(`.connector-guide-group[data-connector-id="${g.id}"]`);
-    for (const [end, start] of [["from", g.start], ["to", g.end]] as const) {
-      const line = guides?.querySelector<SVGLineElement>(`.connector-object-guide[data-end="${end}"]`);
-      line?.setAttribute("x1", String(start.x)); line?.setAttribute("y1", String(start.y));
+    for (const end of ["from", "to"] as const) {
+      const line = guides?.querySelector<SVGPathElement>(`.connector-object-guide[data-end="${end}"]`);
+      line?.setAttribute("d", (end === "from" ? g.fromGuide : g.toGuide) ?? "");
     }
   }
 }
@@ -531,6 +637,7 @@ export interface ConnectorPreview {
   connector: Connector;
   path: SVGPathElement;
   arrow: SVGPathElement;
+  movingEnd?: "from" | "to";
 }
 
 export function ConnectorsLayer({
@@ -566,6 +673,10 @@ export function ConnectorsLayer({
       const draft = next.find((g) => g.id === preview.connector.id);
       preview.path.setAttribute("d", draft?.d ?? "");
       preview.arrow.setAttribute("d", draft?.arrow ?? "");
+      const guide = canvas.querySelector<SVGPathElement>(".connector-snap-guide");
+      if (guide && preview.movingEnd) {
+        guide.setAttribute("d", (preview.movingEnd === "from" ? draft?.fromGuide : draft?.toGuide) ?? "");
+      }
     }
     setGeometry((prev) => (sameGeometry(prev, next) ? prev : next));
   }, [canvasRef, connectors, zoom, preview]);
@@ -759,11 +870,10 @@ export function ConnectorsLayer({
         return <g key={g.id} className="connector-guide-group" data-connector-id={g.id} style={style}>
           {(["from", "to"] as const).map((end) => {
             const center = end === "from" ? g.fromCenter : g.toCenter;
-            const point = end === "from" ? g.start : g.end;
+            const guide = end === "from" ? g.fromGuide : g.toGuide;
             if (!center) return null;
             return <g key={end}>
-              <line className="connector-object-guide" data-end={end}
-                x1={point.x} y1={point.y} x2={center.x} y2={center.y} />
+              <path className="connector-object-guide" data-end={end} d={guide} />
               <circle className="connector-center-dot" cx={center.x} cy={center.y} r="3" />
               <circle className="connector-center-hit" cx={center.x} cy={center.y} r="10"
                 onPointerDown={(event: ReactPointerEvent) => onRetargetStart(event, g.id, end)}>

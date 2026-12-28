@@ -1019,6 +1019,35 @@ test("automatic attachment follows the other endpoint around the entire object b
   eq(anchorTowardRect(rect, { x: 200, y: -80 }, 0, { x: 100, y: 20 }).point, { x: 120, y: 0 });
 });
 
+test("visible line and faded guides remain portions of the same quadratic", async () => {
+  const { clippedQuadraticConnector } = await import("../src/components/Connectors");
+  const a = { x: 150, y: 140 }, b = { x: 462, y: 140 };
+  const left = { left: 0, top: 100, width: 300, height: 180 };
+  const right = { left: 312, top: 100, width: 300, height: 180 };
+  for (const bend of [-40.1, -75, -200, 0, 60]) {
+    const curve = clippedQuadraticConnector(a, b, bend, left, right, 1.4);
+    assert(curve.d !== "" && curve.fromGuide && curve.toGuide, "non-overlapping objects must produce a visible line");
+    for (const path of [curve.fromGuide, curve.d, curve.toGuide]) {
+      const [x0, y0, xc, yc, x1, y1] = path.match(/-?[0-9.]+/g)!.map(Number);
+      for (const t of [0, .25, .5, .75, 1]) {
+        const u = 1-t;
+        const x = u*u*x0 + 2*u*t*xc + t*t*x1;
+        const y = u*u*y0 + 2*u*t*yc + t*t*y1;
+        const wholeT = (x-a.x)/(b.x-a.x);
+        const expected = a.y + 4*bend*wholeT*(1-wholeT);
+        assert(Math.abs(y-expected) < .4, `segments must remain on one curve for bend ${bend}`);
+      }
+    }
+  }
+});
+
+test("a connector fully covered by overlapping objects does not draw misleading guides", async () => {
+  const { clippedQuadraticConnector } = await import("../src/components/Connectors");
+  const box = { left: 0, top: 0, width: 300, height: 200 };
+  const curve = clippedQuadraticConnector({ x: 120, y: 80 }, { x: 180, y: 80 }, 0, box, box);
+  eq([curve.d, curve.arrow, curve.fromGuide, curve.toGuide], ["", "", undefined, undefined]);
+});
+
 test("curved connection aims both ends around objects and straight connections stay direct", async () => {
   const { anchorTowardRect, curveControlPoint } = await import("../src/components/Connectors");
   const left = { left: 0, top: 100, width: 300, height: 160 };

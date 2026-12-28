@@ -70,7 +70,6 @@ import {
   ConnectorsLayer,
   anchorForCard,
   anchorTowardCard,
-  curveControlPoint,
   connectorCenter,
   connectorBoxElement,
   connectorWidth,
@@ -248,7 +247,7 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
   const draftPathRef = useRef<SVGPathElement>(null);
   const draftArrowRef = useRef<SVGPathElement>(null);
   const draftDotRef = useRef<SVGCircleElement>(null);
-  const snapGuideRef = useRef<SVGLineElement>(null);
+  const snapGuideRef = useRef<SVGPathElement>(null);
   const snapCenterRef = useRef<SVGCircleElement>(null);
   const draftRingRef = useRef<SVGCircleElement>(null);
   const draftLayerRef = useRef<SVGSVGElement>(null);
@@ -984,16 +983,6 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
         guide.style.display = found ? "" : "none";
         center.style.display = found ? "" : "none";
         if (found) {
-          const toward = connector.bend === undefined ? fixed : curveControlPoint(
-            end === "from" ? found.center : fixed,
-            end === "from" ? fixed : found.center,
-            connector.bend * cam.zoom,
-          );
-          const anchor = anchorTowardCard(found.cardEl, toward, rect);
-          guide.setAttribute("x1", String(anchor.point.x));
-          guide.setAttribute("y1", String(anchor.point.y));
-          guide.setAttribute("x2", String(found.center.x));
-          guide.setAttribute("y2", String(found.center.y));
           center.setAttribute("cx", String(found.center.x));
           center.setAttribute("cy", String(found.center.y));
         }
@@ -1002,7 +991,7 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
       const candidate = { ...connector, [end]: found?.cardId ?? "",
         [end + "Side"]: found?.side ?? (end === "from" ? "right" : "left"),
         [end + "Point"]: found ? undefined : world };
-      setPreview({ connector: candidate, path, arrow });
+      setPreview({ connector: candidate, path, arrow, movingEnd: end });
       draftLayerRef.current?.classList.add("is-snapped");
     };
     const cleanup = () => {
@@ -1792,7 +1781,7 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
         <svg ref={draftLayerRef} className="connector-draft-layer" aria-hidden="true">
           <path ref={draftPathRef} className="connector-draft-path" />
           <path ref={draftArrowRef} className="connector-draft-arrow" />
-          <line ref={snapGuideRef} className="connector-snap-guide" style={{ display: "none" }} />
+          <path ref={snapGuideRef} className="connector-snap-guide" style={{ display: "none" }} />
           <circle ref={snapCenterRef} className="connector-snap-center" r="3" style={{ display: "none" }} />
           <circle ref={draftRingRef} className="connector-snap-ring" cx="-20" cy="-20" r="10" />
           <circle ref={draftDotRef} className="connector-draft-dot" cx="-20" cy="-20" r="4.5" style={{ opacity: 0 }} />
