@@ -126,6 +126,7 @@ interface StoreState {
   setViewport: (w: number, h: number) => void;
   createBlankBoard: () => Promise<string | null>;
   openBoard: (id: string) => Promise<void>;
+  goToRoot: () => void;
   goHome: () => Promise<void>;
   deleteBoard: (id: string) => Promise<void>;
   renameBoard: (id: string, title: string) => Promise<void>;
@@ -236,6 +237,11 @@ interface StoreState {
     cardId: string,
     target: { kind: "column"; columnId: string; index: number } | { kind: "free"; x: number; y: number },
   ) => void;
+  /** Move any sibling cards, columns, and their internal connectors into a target Board without entering it. */
+  moveItemsIntoFolder: (
+    targetFolderId: string,
+    items: { cardIds?: string[]; columnIds?: string[]; connectorIds?: string[] },
+  ) => boolean;
   moveColumn: (columnId: string, x: number, y: number) => void;
   toggleColumnCollapsed: (columnId: string) => void;
   /**
@@ -497,12 +503,15 @@ export const useWorkspace = create<StoreState>((set, get) => ({
         index = created.index;
         doc = normalizeBoardDoc(created.doc);
       } else {
-        // Like reopening a note in Obsidian: jump back into the most recent board.
+        // Always open the single workspace root board directly.
         const recentId = index.recent[0] ?? index.boardOrder[0];
         try {
           doc = normalizeBoardDoc(await api.boards.load(recentId));
         } catch {
-          doc = null;
+          const built = buildBlankBoard(tr("Untitled board", "未命名画板"));
+          const created = await api.boards.create({ title: built.title, color: built.color, root: built.root });
+          index = created.index;
+          doc = normalizeBoardDoc(created.doc);
         }
       }
       savedVersion = changeVersion;
@@ -512,7 +521,7 @@ export const useWorkspace = create<StoreState>((set, get) => ({
         info,
         index,
         theme,
-        view: doc ? "board" : "home",
+        view: "board",
         doc,
         pathIds: doc ? [doc.root.id] : [],
         history: { past: [], future: [] },
@@ -608,26 +617,41 @@ export const useWorkspace = create<StoreState>((set, get) => ({
     }
   },
 
-  goHome: async () => {
-    if (get().view === "home") return;
-    await get().flushSave();
+  goToRoot: () => {
+    const state = get();
+    if (!state.doc) return;
+    const rootId = state.doc.root.id;
+    const alreadyAtRoot = state.pathIds.length === 1 && state.pathIds[0] === rootId;
+    if (alreadyAtRoot && state.openDocId === null && state.openPdfId === null) {
+      if (
+        state.selection !== null ||
+        state.selectedCardIds.length > 0 ||
+        state.selectedColumnIds.length > 0 ||
+        state.selectedConnectorIds.length > 0
+      ) {
+        state.clearSelection();
+      }
+      return;
+    }
     set({
-      view: "home",
-      doc: null,
-      pathIds: [],
-      history: { past: [], future: [] },
+      view: "board",
+      pathIds: [rootId],
       selection: null,
       selectedCardIds: [],
-      selectedColumnIds: [], selectedConnectorIds: [],
+      selectedColumnIds: [],
+      selectedConnectorIds: [],
       panMode: false,
       editBase: null,
       focusRequest: null,
-      saveStatus: "saved",
       openDocId: null,
       openPdfId: null,
       pdfJumpTarget: null,
       pendingDocInsert: null,
     });
+  },
+
+  goHome: async () => {
+    get().goToRoot();
   },
 
   deleteBoard: async (id) => {
@@ -1568,6 +1592,180 @@ export const useWorkspace = create<StoreState>((set, get) => ({
       current.freeCards.push(createFreeCard(copy, fx, fy, width));
     });
     set({ selection: { kind: "card", id: cardId } });
+  },
+
+  moveItemsIntoFolder: (targetFolderId, items) => {
+    const state = get();
+    if (!state.doc) return false;
+    const board = currentBoard(state.doc.root, state.pathIds);
+    const targetLoc = findItemLocation(board, targetFolderId);
+    if (!targetLoc || targetLoc.card.type !== "folder") return false;
+
+    const cardIds = new Set((items.cardIds ?? []).filter(Boolean));
+    const colIds = new Set((items.columnIds ?? []).filter(Boolean));
+    const lineIds = new Set((items.connectorIds ?? []).filter(Boolean));
+
+    // Never allow dropping a board into itself (directly or via a column containing it).
+    if (cardIds.has(targetFolderId)) return false;
+    if (targetLoc.column && colIds.has(targetLoc.column.id)) return false;
+
+    // Resolve moved items up front so we know whether anything will actually move.
+    const movedFreeIds = new Set<string>();
+    const movedColCardLocs: Array<{ cardId: string; columnId: string }> = [];
+    for (const cid of cardIds) {
+      const loc = findItemLocation(board, cid);
+      if (!loc) continue;
+      if (loc.column) {
+        if (!colIds.has(loc.column.id)) movedColCardLocs.push({ cardId: cid, columnId: loc.column.id });
+      } else {
+        movedFreeIds.add(cid);
+      }
+    }
+    const validColIds = new Set(Array.from(colIds).filter((id) => board.columns.some((c) => c.id === id)));
+    const movedCount = movedFreeIds.size + movedColCardLocs.length + validColIds.size;
+    if (movedCount === 0) return false;
+
+    const targetTitle = targetLoc.card.title || tr("Board", "新建文件夹");
+
+    const changed = state.applyChange((current) => {
+      const destCard = findCardInBoard(current, targetFolderId);
+      if (!destCard || destCard.type !== "folder") return;
+      const destBoard = destCard.board;
+
+      const movingFree: Array<{ x: number; y: number; width: number; card: Card }> = [];
+      const movingCols: typeof current.columns = [];
+      const allMovedIds = new Set<string>();
+
+      // 1) Detach moved free cards.
+      if (movedFreeIds.size > 0) {
+        for (const f of current.freeCards) {
+          if (movedFreeIds.has(f.card.id)) {
+            movingFree.push(structuredClone(f));
+            allMovedIds.add(f.card.id);
+          }
+        }
+        current.freeCards = current.freeCards.filter((f) => !movedFreeIds.has(f.card.id));
+      }
+
+      // 2) Detach moved columns (and record their nested card ids for internal connector preservation).
+      if (validColIds.size > 0) {
+        for (const col of current.columns) {
+          if (validColIds.has(col.id)) {
+            movingCols.push(structuredClone(col));
+            allMovedIds.add(col.id);
+            for (const c of col.cards) allMovedIds.add(c.id);
+          }
+        }
+        current.columns = current.columns.filter((c) => !validColIds.has(c.id));
+      }
+
+      // 3) Detach cards dragged individually out of columns (convert them into free cards inside the target board).
+      if (movedColCardLocs.length > 0) {
+        let extraOffset = 0;
+        for (const { cardId, columnId } of movedColCardLocs) {
+          const srcCol = current.columns.find((c) => c.id === columnId);
+          if (!srcCol) continue;
+          const idx = srcCol.cards.findIndex((c) => c.id === cardId);
+          if (idx < 0) continue;
+          const [card] = srcCol.cards.splice(idx, 1);
+          const isTile = card.type === "folder" || card.type === "pdf";
+          const width = isTile
+            ? card.columnWidth ?? FOLDER_SIZE
+            : card.type === "note" || card.type === "image"
+              ? card.columnWidth ?? NOTE_WIDTH
+              : COLUMN_WIDTH;
+          const copy = structuredClone(card);
+          delete copy.columnWidth;
+          movingFree.push(createFreeCard(copy, extraOffset, 0, width));
+          extraOffset += width + 24;
+          allMovedIds.add(cardId);
+        }
+      }
+
+      // 4) Compute clean landing offset inside the target board (preserving relative layout of multi-selection).
+      let minX = Infinity;
+      let minY = Infinity;
+      for (const f of movingFree) {
+        minX = Math.min(minX, f.x);
+        minY = Math.min(minY, f.y);
+      }
+      for (const col of movingCols) {
+        minX = Math.min(minX, col.x);
+        minY = Math.min(minY, col.y);
+      }
+      if (!Number.isFinite(minX)) minX = 0;
+      if (!Number.isFinite(minY)) minY = 0;
+
+      const existingCount = destBoard.freeCards.length + destBoard.columns.length;
+      let destOriginX = 0;
+      let destOriginY = 0;
+      if (existingCount > 0) {
+        let maxRight = -Infinity;
+        let minTop = Infinity;
+        for (const f of destBoard.freeCards) {
+          maxRight = Math.max(maxRight, f.x + (f.width || NOTE_WIDTH));
+          minTop = Math.min(minTop, f.y);
+        }
+        for (const col of destBoard.columns) {
+          maxRight = Math.max(maxRight, col.x + (col.width || COLUMN_WIDTH));
+          minTop = Math.min(minTop, col.y);
+        }
+        destOriginX = Number.isFinite(maxRight) ? round(maxRight + 32) : 0;
+        destOriginY = Number.isFinite(minTop) ? round(minTop) : 0;
+      }
+
+      const shiftX = destOriginX - minX;
+      const shiftY = destOriginY - minY;
+      for (const f of movingFree) {
+        f.x = round(f.x + shiftX);
+        f.y = round(f.y + shiftY);
+        destBoard.freeCards.push(f);
+      }
+      for (const col of movingCols) {
+        col.x = round(col.x + shiftX);
+        col.y = round(col.y + shiftY);
+        destBoard.columns.push(col);
+      }
+
+      // 5) Move connectors whose endpoints are both inside the moved set (or free lines selected with them),
+      //    and drop any remaining dangling connectors on the parent board.
+      if (current.connectors && current.connectors.length > 0) {
+        const stayConnectors: Connector[] = [];
+        for (const line of current.connectors) {
+          const fromMoved = Boolean(line.from && allMovedIds.has(line.from));
+          const toMoved = Boolean(line.to && allMovedIds.has(line.to));
+          const bothInternal = (fromMoved || (!line.from && lineIds.has(line.id))) && (toMoved || (!line.to && lineIds.has(line.id)));
+          if (bothInternal) {
+            const movedLine = structuredClone(line);
+            if (!movedLine.from && movedLine.fromPoint) {
+              movedLine.fromPoint = { x: round(movedLine.fromPoint.x + shiftX), y: round(movedLine.fromPoint.y + shiftY) };
+            }
+            if (!movedLine.to && movedLine.toPoint) {
+              movedLine.toPoint = { x: round(movedLine.toPoint.x + shiftX), y: round(movedLine.toPoint.y + shiftY) };
+            }
+            destBoard.connectors = [...(destBoard.connectors ?? []), movedLine];
+          } else if (!fromMoved && !toMoved && !lineIds.has(line.id)) {
+            stayConnectors.push(line);
+          }
+        }
+        current.connectors = stayConnectors;
+      }
+    });
+
+    if (!changed) return false;
+    set({
+      selection: null,
+      selectedCardIds: [],
+      selectedColumnIds: [],
+      selectedConnectorIds: [],
+      editBase: null,
+    });
+    state.showToast(
+      movedCount === 1
+        ? (isChinese() ? `已移入「${targetTitle}」· Ctrl+Z 撤销` : `Moved into “${targetTitle}” · Ctrl+Z to undo`)
+        : (isChinese() ? `已将 ${movedCount} 个对象移入「${targetTitle}」· Ctrl+Z 撤销` : `Moved ${movedCount} items into “${targetTitle}” · Ctrl+Z to undo`),
+    );
+    return true;
   },
 
   moveColumn: (columnId, x, y) => {

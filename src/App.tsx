@@ -2,7 +2,6 @@ import { tr, isChinese } from "./lib/i18n";
 import { useEffect } from "react";
 import { useWorkspace } from "./store/useWorkspace";
 import { TitleBar } from "./components/TitleBar";
-import { HomeView } from "./components/HomeView";
 import { BoardView } from "./components/BoardView";
 
 function BrandGlyph({ size = 28 }: { size?: number }) {
@@ -22,7 +21,6 @@ export default function App() {
   useWorkspace((s) => s.language);
   const ready = useWorkspace((s) => s.ready);
   const bootError = useWorkspace((s) => s.bootError);
-  const view = useWorkspace((s) => s.view);
   const toast = useWorkspace((s) => s.toast);
 
   useEffect(() => {
@@ -94,7 +92,7 @@ export default function App() {
   return (
     <div className="app">
       <TitleBar />
-      <div className="app-body">{view === "home" ? <HomeView /> : <BoardView />}</div>
+      <div className="app-body"><BoardView /></div>
       {toast && (
         <div key={toast.id} className="toast" role="status">
           {toast.message}

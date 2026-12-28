@@ -1818,3 +1818,41 @@ html[data-theme="dark"] .doc-page .milkdown .ProseMirror :is(a[href^="#pdf="], a
   border-left-color: #a78bfa;
   color: #c4b5fd;
 }
+
+/* --------------------------------------------------------------------------
+   7. Drop-into-Board target highlight (ring + floating pill)
+   -------------------------------------------------------------------------- */
+
+.drag-folder-ring {
+  position: fixed;
+  z-index: 2500;
+  border-radius: 20px;
+  border: 2.5px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  box-shadow:
+    0 0 0 4px var(--accent-ring),
+    0 12px 28px -10px rgba(37, 99, 235, 0.35);
+  pointer-events: none;
+  transition: left 0.06s ease, top 0.06s ease, width 0.06s ease, height 0.06s ease;
+}
+
+.drag-folder-pill {
+  position: fixed;
+  z-index: 2501;
+  transform: translate(-50%, -100%);
+  padding: 4px 10px;
+  border-radius: 4px;
+  background: var(--accent);
+  color: #ffffff;
+  font-family: var(--font);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.35;
+  white-space: nowrap;
+  box-shadow: var(--shadow-md);
+  pointer-events: none;
+}
+
+.column.is-dragging {
+  pointer-events: none;
+}

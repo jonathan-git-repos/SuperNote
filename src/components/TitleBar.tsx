@@ -1,10 +1,8 @@
 import { tr } from "../lib/i18n";
-import { SettingsDialog } from "./Overlays";
 import { useEffect, useState } from "react";
 import {
   ChevronRight,
   CircleAlert,
-  FolderOpen,
   Home,
   Moon,
   Redo2,
@@ -63,8 +61,6 @@ function WinCloseIcon() {
 }
 
 export function TitleBar() {
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const view = useWorkspace((s) => s.view);
   const doc = useWorkspace((s) => s.doc);
   const index = useWorkspace((s) => s.index);
   const pathIds = useWorkspace((s) => s.pathIds);
@@ -108,21 +104,21 @@ export function TitleBar() {
         <button
           type="button"
           className="brand-button"
-          title={tr("Back to my workspace", "回到我的工作台")}
-          onClick={() => void st().goHome()}
+          title={tr("Back to top level", "回到最外层画布")}
+          onClick={() => st().goToRoot()}
         >
           <BrandMark />
           <span className="logo-word">SuperNote</span>
         </button>
-        {view === "board" && (
+        {doc && (
           <>
             <span className="topbar-divider" />
             <button
               type="button"
               className="topbar-icon-btn"
-              title={tr("Back to workspace", "回到工作台")}
-              aria-label={tr("Back to workspace", "回到工作台")}
-              onClick={() => void st().goHome()}
+              title={tr("Back to top level", "回到最外层画布")}
+              aria-label={tr("Back to top level", "回到最外层画布")}
+              onClick={() => st().goToRoot()}
             >
               <Home size={16} />
             </button>
@@ -149,7 +145,7 @@ export function TitleBar() {
       </div>
 
       <div className="topbar-center">
-        {view === "board" && doc && current ? (
+        {doc && current ? (
           <Editable
             key={`${doc.id}:${boardId}`}
             className="topbar-title"
@@ -162,12 +158,12 @@ export function TitleBar() {
             onCommit={(value) => st().renameCurrentBoard(value)}
           />
         ) : (
-          <span className="topbar-home-title">{tr("Workspace", "我的工作台")}</span>
+          <span className="topbar-home-title">SuperNote</span>
         )}
       </div>
 
       <div className="topbar-right">
-        {view === "board" && (
+        {doc && (
           <>
             <span className={`save-state ${saveStatus}`} title={tr("Boards are saved locally", "画板会自动保存到本地工作区")}>
               {saveStatus === "saved" && <span className="save-dot" aria-hidden="true" />}
@@ -197,23 +193,6 @@ export function TitleBar() {
               <Redo2 size={16} />
             </button>
           </>
-        )}
-        {view === "home" && (
-          <button type="button" className="topbar-text-btn" onClick={() => setSettingsOpen(true)}>
-            {tr("Settings", "设置")}
-          </button>
-        )}
-        {settingsOpen && <SettingsDialog onClose={() => setSettingsOpen(false)} />}
-        {view === "home" && (
-          <button
-            type="button"
-            className="topbar-text-btn"
-            title={tr("Open workspace folder", "打开工作区文件夹")}
-            onClick={() => void window.mila?.workspace.reveal()}
-          >
-            <FolderOpen size={15} />
-            <span>{tr("Open data folder", "打开数据文件夹")}</span>
-          </button>
         )}
         <span className="topbar-divider" />
         <button

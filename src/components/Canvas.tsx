@@ -110,10 +110,74 @@ const FALLBACK_WIDTH = 980;
 
 export type DropTargetRef =
   | { kind: "free" }
-  | { kind: "column"; columnId: string; index: number; lineY: number };
+  | { kind: "column"; columnId: string; index: number; lineY: number }
+  | { kind: "folder"; folderId: string; title: string; rect: DOMRect };
 
-/** What sits under the pointer right now: a column (plus the slot to insert at) or the free canvas. */
-export function probeDrop(clientX: number, clientY: number, excludeCardId: string | null): DropTargetRef {
+/** Check whether the pointer is directly over a sibling Board (folder card) icon tile to drop items into it. */
+export function probeFolderDrop(
+  clientX: number,
+  clientY: number,
+  excludeCardIds: Set<string>,
+  excludeColumnIds: Set<string> = new Set(),
+): Extract<DropTargetRef, { kind: "folder" }> | null {
+  const stack = document.elementsFromPoint(clientX, clientY) as HTMLElement[];
+  for (const el of stack) {
+    if (el.closest(".is-dragging, .drag-ghost, .drag-drop-ring, .drag-drop-line, .drag-folder-ring, .drag-folder-pill")) continue;
+    const folderCard = el.closest<HTMLElement>('.card[data-card-type="folder"]');
+    if (!folderCard) continue;
+    const folderId = folderCard.dataset.cardId;
+    if (!folderId || excludeCardIds.has(folderId)) continue;
+    const parentCol = folderCard.closest<HTMLElement>(".column");
+    const parentColId = parentCol?.dataset.columnId;
+    if (parentColId && excludeColumnIds.has(parentColId)) continue;
+
+    const tile = folderCard.querySelector<HTMLElement>(".folder-tile");
+    const tileRect = (tile ?? folderCard).getBoundingClientRect();
+    if (parentCol) {
+      // Inside a column: hitting the icon tile or the middle vertical band drops into the board;
+      // hovering the top/bottom edges still lets you reorder cards above/below the board.
+      const cardRect = folderCard.getBoundingClientRect();
+      const padY = cardRect.height * 0.22;
+      const onTile =
+        clientX >= tileRect.left - 4 &&
+        clientX <= tileRect.right + 4 &&
+        clientY >= tileRect.top - 4 &&
+        clientY <= tileRect.bottom + 4;
+      const inMiddleBand =
+        clientX >= cardRect.left &&
+        clientX <= cardRect.right &&
+        clientY >= cardRect.top + padY &&
+        clientY <= cardRect.bottom - padY;
+      if (!onTile && !inMiddleBand) continue;
+      const label = folderCard.querySelector<HTMLElement>(".folder-label")?.textContent?.trim() || tr("Board", "新建文件夹");
+      return { kind: "folder", folderId, title: label, rect: cardRect };
+    }
+    // On the free canvas: hitting the board's square icon tile (with a small 6px margin) drops inside it.
+    if (
+      clientX >= tileRect.left - 6 &&
+      clientX <= tileRect.right + 6 &&
+      clientY >= tileRect.top - 6 &&
+      clientY <= tileRect.bottom + 6
+    ) {
+      const label = folderCard.querySelector<HTMLElement>(".folder-label")?.textContent?.trim() || tr("Board", "新建文件夹");
+      return { kind: "folder", folderId, title: label, rect: tileRect };
+    }
+  }
+  return null;
+}
+
+/** What sits under the pointer right now: a Board folder, a column (plus the slot to insert at), or the free canvas. */
+export function probeDrop(
+  clientX: number,
+  clientY: number,
+  excludeCardId: string | null,
+  allowFolder = false,
+): DropTargetRef {
+  if (allowFolder) {
+    const exclude = new Set<string>(excludeCardId ? [excludeCardId] : []);
+    const folderHit = probeFolderDrop(clientX, clientY, exclude);
+    if (folderHit) return folderHit;
+  }
   const under = document.elementFromPoint(clientX, clientY) as HTMLElement | null;
   const colEl = under?.closest<HTMLElement>(".column");
   const columnId = colEl?.dataset.columnId;
@@ -137,25 +201,60 @@ export function probeDrop(clientX: number, clientY: number, excludeCardId: strin
   return { kind: "column", columnId, index: slots.length, lineY: last.bottom + 5 };
 }
 
-/** Floating highlight (ring around the target column + insertion line) drawn outside React's tree. */
+/** Floating highlight (ring around the target column/folder + insertion line or folder pill) drawn outside React's tree. */
 export function createDropIndicator() {
   let line: HTMLDivElement | null = null;
   let ring: HTMLDivElement | null = null;
-  const clear = (): void => {
+  let folderRing: HTMLDivElement | null = null;
+  let folderPill: HTMLDivElement | null = null;
+  const clearColumn = (): void => {
     line?.remove();
     line = null;
     ring?.remove();
     ring = null;
   };
+  const clearFolder = (): void => {
+    folderRing?.remove();
+    folderRing = null;
+    folderPill?.remove();
+    folderPill = null;
+  };
+  const clear = (): void => {
+    clearColumn();
+    clearFolder();
+  };
   const show = (target: DropTargetRef): void => {
+    if (target.kind === "folder") {
+      clearColumn();
+      const r = target.rect;
+      if (!folderRing) {
+        folderRing = document.createElement("div");
+        folderRing.className = "drag-folder-ring";
+        document.body.appendChild(folderRing);
+      }
+      folderRing.style.left = `${r.left - 4}px`;
+      folderRing.style.top = `${r.top - 4}px`;
+      folderRing.style.width = `${r.width + 8}px`;
+      folderRing.style.height = `${r.height + 8}px`;
+      if (!folderPill) {
+        folderPill = document.createElement("div");
+        folderPill.className = "drag-folder-pill";
+        document.body.appendChild(folderPill);
+      }
+      folderPill.textContent = isChinese() ? `松开移入「${target.title}」` : `Drop into “${target.title}”`;
+      folderPill.style.left = `${Math.round(r.left + r.width / 2)}px`;
+      folderPill.style.top = `${Math.max(52, Math.round(r.top - 10))}px`;
+      return;
+    }
+    clearFolder();
     if (target.kind !== "column") {
-      clear();
+      clearColumn();
       return;
     }
     const colEl = document.querySelector<HTMLElement>(`.column[data-column-id="${target.columnId}"]`);
     const boxEl = colEl?.querySelector<HTMLElement>(".column-cards");
     if (!colEl || !boxEl) {
-      clear();
+      clearColumn();
       return;
     }
     const cr = colEl.getBoundingClientRect();
@@ -1263,6 +1362,8 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
     let dx = 0;
     let dy = 0;
     let moved = false;
+    let folderTarget: Extract<DropTargetRef, { kind: "folder" }> | null = null;
+    const indicator = createDropIndicator();
     const onMove = (ev: PointerEvent): void => {
       dx = (ev.clientX - startX) / zoom;
       dy = (ev.clientY - startY) / zoom;
@@ -1277,9 +1378,13 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
         for (const item of colItems) item.el?.classList.add("is-dragging");
       }
       ev.preventDefault();
-      const snap = snapDrag({ ...bounds, x: bounds.x + dx, y: bounds.y + dy }, others, zoom, ev.altKey);
-      dx = snap.x - bounds.x;
-      dy = snap.y - bounds.y;
+      folderTarget = probeFolderDrop(ev.clientX, ev.clientY, cardSet, colSet);
+      indicator.show(folderTarget ?? { kind: "free" });
+      if (!folderTarget) {
+        const snap = snapDrag({ ...bounds, x: bounds.x + dx, y: bounds.y + dy }, others, zoom, ev.altKey);
+        dx = snap.x - bounds.x;
+        dy = snap.y - bounds.y;
+      }
       for (const item of cardItems) if (item.el) item.el.style.transform = `translate(${dx}px, ${dy}px)`;
       for (const item of colItems) if (item.el) item.el.style.transform = `translate(${dx}px, ${dy}px)`;
       window.dispatchEvent(new Event("mila:layout"));
@@ -1288,6 +1393,7 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onCancel);
+      indicator.clear();
       document.body.classList.remove("is-dragging-card");
       for (const item of cardItems) {
         if (item.el) {
@@ -1302,12 +1408,20 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
         }
       }
       if (moved && commit) {
-        useWorkspace.getState().moveBoardItems(
-          cardItems.map((item) => ({ id: item.id, x: item.origX + dx, y: item.origY + dy })),
-          colItems.map((item) => ({ id: item.id, x: item.origX + dx, y: item.origY + dy })),
-          undefined,
-          lines.map((item) => ({ id: item.id, dx, dy })),
-        );
+        if (folderTarget) {
+          useWorkspace.getState().moveItemsIntoFolder(folderTarget.folderId, {
+            cardIds: cardItems.map((item) => item.id),
+            columnIds: colItems.map((item) => item.id),
+            connectorIds: lines.map((item) => item.id),
+          });
+        } else {
+          useWorkspace.getState().moveBoardItems(
+            cardItems.map((item) => ({ id: item.id, x: item.origX + dx, y: item.origY + dy })),
+            colItems.map((item) => ({ id: item.id, x: item.origX + dx, y: item.origY + dy })),
+            undefined,
+            lines.map((item) => ({ id: item.id, dx, dy })),
+          );
+        }
         window.requestAnimationFrame(() => window.dispatchEvent(new Event("mila:layout")));
       }
     };
@@ -1567,7 +1681,7 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
       }
       ev.preventDefault();
       if (cardEl) {
-        dropTarget = probeDrop(lastX, lastY, cardId);
+        dropTarget = probeDrop(lastX, lastY, cardId, true);
         indicator.show(dropTarget);
         if (dropTarget.kind === "free" && !ev.altKey) {
           const snap = snapDrag({ ...movingBox, x: movingBox.x + dx, y: movingBox.y + dy }, otherBoxes, zoom, false);
@@ -1596,7 +1710,9 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
       }
       if (!moved || !commit) return;
       const ws = useWorkspace.getState();
-      if (dropTarget.kind === "column") {
+      if (dropTarget.kind === "folder") {
+        ws.moveItemsIntoFolder(dropTarget.folderId, { cardIds: [cardId] });
+      } else if (dropTarget.kind === "column") {
         ws.moveCardTo(cardId, { kind: "column", columnId: dropTarget.columnId, index: dropTarget.index });
       } else {
         ws.moveFreeCard(cardId, dropX, dropY);
@@ -1689,7 +1805,7 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
         slot.classList.add("is-drag-source");
       }
       ev.preventDefault();
-      dropTarget = probeDrop(lastX, lastY, cardId);
+      dropTarget = probeDrop(lastX, lastY, cardId, true);
       if (ghost) {
         const left = lastX - grabOffsetX;
         const top = lastY - grabOffsetY;
@@ -1698,7 +1814,7 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
         const snap = snapDrag({
           id: cardId, x: world.x + inset, y: world.y, width: freeWidth - inset * 2,
           height: ghost.offsetHeight, isFolder: folder, centerHeight: folder ? loc.card.height : undefined,
-        }, others, zoom, ev.altKey || dropTarget.kind === "column");
+        }, others, zoom, ev.altKey || dropTarget.kind !== "free");
         placement = { x: snap.x - inset, y: snap.y };
         ghost.style.left = `${left + (placement.x - world.x) * zoom}px`;
         ghost.style.top = `${top + (placement.y - world.y) * zoom}px`;
@@ -1717,7 +1833,9 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
         return; // released outside the canvas: cancel
       }
       const ws = useWorkspace.getState();
-      if (dropTarget.kind === "column") {
+      if (dropTarget.kind === "folder") {
+        ws.moveItemsIntoFolder(dropTarget.folderId, { cardIds: [cardId] });
+      } else if (dropTarget.kind === "column") {
         ws.moveCardTo(cardId, { kind: "column", columnId: dropTarget.columnId, index: dropTarget.index });
       } else {
         // Pulled out of the column: place the new free card under the pointer, keeping the grab offset.

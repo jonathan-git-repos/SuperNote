@@ -3049,6 +3049,115 @@ test("EPUB parser & unified File objects: ZIP extraction, sanitization, TOC, ann
   eq(state().pdfJumpTarget?.page, 2, "jump target chapter set");
 });
 
+test("moveItemsIntoFolder drops sibling cards, columns and internal lines into a Board while staying on current level", async () => {
+  await resetWithBoard("Parent Level");
+  const targetBoard = createFolder("Archive");
+  const note = createNote("", "Loose idea");
+  const docCard = createDoc("Spec", "# Details");
+  const fileCard = createPdf("pdf_ref.pdf", "Reference Paper", "ref.pdf");
+  const nestedBoard = createFolder("Subtopic");
+  const col = createColumn("Group A", [createNote("", "Inside col")]);
+  const colNoteId = col.cards[0].id;
+  const siblingStay = createNote("", "Stays outside");
+
+  state().applyChange((cur) => {
+    cur.freeCards.push(
+      createFreeCard(targetBoard, 600, 100),
+      createFreeCard(note, 100, 100),
+      createFreeCard(docCard, 420, 100),
+      createFreeCard(fileCard, 100, 260),
+      createFreeCard(nestedBoard, 280, 260),
+      createFreeCard(siblingStay, 900, 100),
+    );
+    cur.columns.push(col);
+  });
+  state().addConnector(note.id, "right", docCard.id, "left");
+  state().addConnector(note.id, "right", siblingStay.id, "left");
+
+  const initialPath = [...state().pathIds];
+
+  // Reject dropping a board into itself
+  eq(state().moveItemsIntoFolder(targetBoard.id, { cardIds: [targetBoard.id] }), false, "rejects self-drop");
+
+  // Move multi-selection (note + doc + file + nestedBoard + col) into targetBoard
+  const moved = state().moveItemsIntoFolder(targetBoard.id, {
+    cardIds: [note.id, docCard.id, fileCard.id, nestedBoard.id],
+    columnIds: [col.id],
+  });
+  assert(moved, "moveItemsIntoFolder succeeded");
+  eq(state().pathIds, initialPath, "stays on parent board level without entering folder");
+
+  const parent = currentBoard(state().doc!.root, state().pathIds);
+  eq(parent.freeCards.map((f) => f.card.id).sort(), [siblingStay.id, targetBoard.id].sort(), "only target board and untouched sibling stay");
+  eq(parent.columns.length, 0, "moved column removed from parent");
+  eq(parent.connectors?.length ?? 0, 0, "dangling connector to moved note removed from parent");
+
+  const dest = (findCardInBoard(parent, targetBoard.id) as FolderCard).board;
+  eq(dest.freeCards.length, 4, "4 free cards moved inside target board");
+  eq(dest.columns.length, 1, "column moved inside target board");
+  eq(dest.columns[0].cards[0].id, colNoteId, "column child card preserved");
+  eq(dest.connectors?.length ?? 0, 1, "internal connector between moved cards preserved inside target board");
+  eq(dest.connectors![0].from, note.id, "internal connector from preserved");
+  eq(dest.connectors![0].to, docCard.id, "internal connector to preserved");
+
+  // Moving another item later places it cleanly to the right without overlapping existing items
+  const moved2 = state().moveItemsIntoFolder(targetBoard.id, { cardIds: [siblingStay.id] });
+  assert(moved2, "second drop into non-empty board succeeds");
+  const destAfter2 = (findCardInBoard(currentBoard(state().doc!.root, state().pathIds), targetBoard.id) as FolderCard).board;
+  const stayFree = destAfter2.freeCards.find((f) => f.card.id === siblingStay.id)!;
+  assert(stayFree.x > 0, "second drop is placed to the right of existing content");
+
+  // Undo restores the second drop cleanly
+  state().undo();
+  assert(findCardInBoard(currentBoard(state().doc!.root, state().pathIds), siblingStay.id) !== null, "undo restores second drop");
+
+  // Undo restores the multi-item drop + parent connectors cleanly
+  state().undo();
+  const restored = currentBoard(state().doc!.root, state().pathIds);
+  eq(restored.freeCards.length, 6, "undo restores all free cards to parent");
+  eq(restored.columns.length, 1, "undo restores column to parent");
+  eq(restored.connectors?.length ?? 0, 2, "undo restores both connectors on parent");
+
+  // Re-apply and verify disk storage writes the moved .md doc and nested subfolder inside Archive/
+  state().redo();
+  const wsDir = tempWorkspace("drop-into-board");
+  try {
+    const storage = createStorage(wsDir);
+    storage.createBoard({ title: "Parent Level", root: currentBoard(state().doc!.root, state().pathIds) });
+    const tree = listTree(wsDir);
+    assert(tree.includes("Parent Level/Archive/Spec.md"), "moved doc written as real .md inside target folder");
+    assert(tree.includes("Parent Level/Archive/Subtopic/board.json"), "moved nested board written inside target folder");
+  } finally {
+    fsNode.rmSync(wsDir, { recursive: true, force: true });
+  }
+});
+
+test("goToRoot returns directly from deeply nested boards and open readers to the outermost root canvas", async () => {
+  await resetWithBoard("Root Canvas");
+  const outer = createFolder("Level 1");
+  const inner = createFolder("Level 2");
+  const docCard = createDoc("Deep Note", "hello");
+  const pdfCard = createPdf("pdf_deep.pdf", "Deep Paper", "deep.pdf");
+  inner.board.freeCards.push(createFreeCard(docCard, 0, 0), createFreeCard(pdfCard, 200, 0));
+  outer.board.freeCards.push(createFreeCard(inner, 0, 0));
+  state().applyChange((cur) => {
+    cur.freeCards.push(createFreeCard(outer, 0, 0));
+  });
+
+  state().enterFolder(outer.id);
+  state().enterFolder(inner.id);
+  eq(state().pathIds.length, 3, "inside nested Level 2 board");
+  state().openPdf(pdfCard.id, { docId: docCard.id });
+  eq(state().openPdfId, pdfCard.id, "PDF open");
+  eq(state().openDocId, docCard.id, "Doc open in split view");
+
+  state().goToRoot();
+  eq(state().view, "board", "stays in board view (no HomeView)");
+  eq(state().pathIds, [state().doc!.root.id], "returned directly to outermost root board");
+  eq(state().openPdfId, null, "closed open PDF");
+  eq(state().openDocId, null, "closed open Doc");
+});
+
 /* ------------------------------------------------------------------ */
 /* Runner                                                              */
 /* ------------------------------------------------------------------ */
