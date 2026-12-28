@@ -489,6 +489,68 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
     };
   }, []);
 
+  // Paste screenshots and other clipboard images onto the current board.
+  // Text inputs and the full-page/day editors retain their own paste handling.
+  useEffect(() => {
+    const onPaste = (event: ClipboardEvent): void => {
+      const state = useWorkspace.getState();
+      const canvas = canvasRef.current;
+      if (!canvas || !state.doc || state.view !== "board" || state.openDocId !== null ||
+          document.querySelector('.dialog-overlay, .day-editor[open]')) return;
+      const target = event.target instanceof Element ? event.target : null;
+      const active = document.activeElement instanceof Element ? document.activeElement : null;
+      const editing = "input, textarea, [contenteditable='true'], .doc-page, .day-editor";
+      if (target?.closest(editing) || active?.closest(editing)) return;
+      const data = event.clipboardData;
+      const api = window.mila;
+      if (!data || !api) return;
+      const files = Array.from(data.files).filter((file) => file.type.startsWith("image/"));
+      if (!files.length) return;
+      event.preventDefault();
+      const boardKey = state.doc.id + "/" + state.pathIds.join("/");
+      const workspaceDir = state.info?.workspaceDir;
+      const cam = selectCamera(state) ?? DEFAULT_CAMERA;
+      const x = (canvas.clientWidth / 2 - cam.x) / cam.zoom;
+      const y = (canvas.clientHeight / 2 - cam.y) / cam.zoom;
+      const sameBoard = () => {
+        const now = useWorkspace.getState();
+        return now.view === "board" && now.openDocId === null && now.info?.workspaceDir === workspaceDir &&
+          now.doc && now.doc.id + "/" + now.pathIds.join("/") === boardKey;
+      };
+      void (async () => {
+        let added = 0, failed = 0;
+        for (const file of files) {
+          if (!sameBoard()) break;
+          try {
+            if (file.size > 80 * 1024 * 1024) { failed++; continue; }
+            const dataUrl = await new Promise<string>((resolve, reject) => {
+              const reader = new FileReader();
+              reader.onload = () => resolve(String(reader.result ?? ""));
+              reader.onerror = () => reject(reader.error ?? new Error("读取图片失败"));
+              reader.readAsDataURL(file);
+            });
+            if (!sameBoard()) break;
+            const imported = await api.assets.importImageData(dataUrl, file.name || "clipboard.png");
+            if (!imported) { failed++; continue; }
+            if (!sameBoard()) break;
+            await useWorkspace.getState().addFreeCardAt("image", x + added * 28 / cam.zoom,
+              y + added * 28 / cam.zoom, imported.asset);
+            added++;
+          } catch (error) {
+            console.error("[SuperNote] 粘贴图片失败", error);
+            failed++;
+          }
+        }
+        if (!sameBoard()) return;
+        useWorkspace.getState().showToast(added
+          ? failed ? `已粘贴 ${added} 张图片，${failed} 张未能导入` : `已粘贴 ${added} 张图片`
+          : "图片粘贴失败，请检查图片格式或大小");
+      })();
+    };
+    window.addEventListener("paste", onPaste);
+    return () => window.removeEventListener("paste", onPaste);
+  }, []);
+
   /* Wheel: pan; Ctrl/Cmd + wheel: zoom around pointer. */
   useEffect(() => {
     const canvas = canvasRef.current;

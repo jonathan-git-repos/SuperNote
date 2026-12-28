@@ -18,6 +18,7 @@ import { createDropIndicator, DEFAULT_CAMERA, probeDrop, type ToolSnap } from ".
 import { SettingsDialog } from "./Overlays";
 
 type ToolId = ToolCardType | "column";
+type GhostId = ToolId | "connector";
 
 const TOOLS: Array<{ id: ToolId; label: string; title: string; ghost: string; icon: typeof StickyNote }> = [
   { id: "note", label: "便签", title: "按住拖到画布上：新建便签", ghost: "新建便签", icon: StickyNote },
@@ -42,12 +43,14 @@ const TOOLS: Array<{ id: ToolId; label: string; title: string; ghost: string; ic
   { id: "image", label: "图片", title: "按住拖到画布上：选择并放置一张图片", ghost: "选择图片…", icon: ImageIcon },
 ];
 
+const CONNECTOR_TOOL = { id: "connector" as const, label: "连线", ghost: "新建连线", icon: MoveRight };
+
 const HINT = (label: string): string => `按住左侧的「${label}」拖到画布上松手，就能放到想放的位置`;
 
 export function Toolbar({ toolSnap }: { toolSnap: React.RefObject<ToolSnap | null> }) {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
-  const [ghost, setGhost] = useState<{ type: ToolId; x: number; y: number } | null>(null);
+  const [ghost, setGhost] = useState<{ type: GhostId; x: number; y: number } | null>(null);
   const cancelRef = useRef<(() => void) | null>(null);
 
   useEffect(() => () => cancelRef.current?.(), []);
@@ -160,7 +163,67 @@ export function Toolbar({ toolSnap }: { toolSnap: React.RefObject<ToolSnap | nul
     useWorkspace.getState().showToast(HINT(tool.label));
   };
 
-  const ghostTool = ghost ? TOOLS.find((tool) => tool.id === ghost.type) ?? null : null;
+  const addConnectorAtCenter = (): void => {
+    const canvas = document.querySelector<HTMLElement>(".canvas");
+    if (!canvas) return;
+    const cam = selectCamera(useWorkspace.getState()) ?? DEFAULT_CAMERA;
+    useWorkspace.getState().addFreeConnector((canvas.clientWidth / 2 - cam.x) / cam.zoom,
+      (canvas.clientHeight / 2 - cam.y) / cam.zoom);
+  };
+
+  const startConnectorDrag = (event: ReactPointerEvent<HTMLButtonElement>): void => {
+    if (event.button !== 0) return;
+    cancelRef.current?.();
+    event.preventDefault();
+    event.stopPropagation();
+    const start = { x: event.clientX, y: event.clientY };
+    let last = start;
+    let moved = false;
+    const move = (ev: PointerEvent) => {
+      last = { x: ev.clientX, y: ev.clientY };
+      if (!moved && Math.hypot(last.x - start.x, last.y - start.y) <= 4) return;
+      moved = true;
+      ev.preventDefault();
+      document.body.classList.add("is-dragging-tool");
+      setGhost({ type: "connector", ...last });
+    };
+    const finish = (commit: boolean) => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", cancel);
+      window.removeEventListener("keydown", key, true);
+      document.body.classList.remove("is-dragging-tool");
+      setGhost(null);
+      cancelRef.current = null;
+      if (!commit) return;
+      if (!moved) { addConnectorAtCenter(); return; }
+      const canvas = document.querySelector<HTMLElement>(".canvas");
+      const under = document.elementFromPoint(last.x, last.y) as HTMLElement | null;
+      if (!canvas || !under?.closest(".canvas") || under.closest(".zoom-bar")) return;
+      const rect = canvas.getBoundingClientRect();
+      const cam = selectCamera(useWorkspace.getState()) ?? DEFAULT_CAMERA;
+      useWorkspace.getState().addFreeConnector((last.x - rect.left - cam.x) / cam.zoom,
+        (last.y - rect.top - cam.y) / cam.zoom);
+    };
+    const up = (ev: PointerEvent) => {
+      last = { x: ev.clientX, y: ev.clientY };
+      if (Math.hypot(last.x - start.x, last.y - start.y) > 4) moved = true;
+      finish(true);
+    };
+    const cancel = () => finish(false);
+    const key = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); cancel(); }
+    };
+    cancelRef.current = cancel;
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", cancel);
+    window.addEventListener("keydown", key, true);
+  };
+
+  const ghostTool = ghost
+    ? ghost.type === "connector" ? CONNECTOR_TOOL : TOOLS.find((tool) => tool.id === ghost.type) ?? null
+    : null;
 
   return (
     <>
@@ -185,13 +248,11 @@ export function Toolbar({ toolSnap }: { toolSnap: React.RefObject<ToolSnap | nul
               </button>
             );
           })}
-          <button type="button" className="tool-btn tool-connector" title="新建连线" aria-label="新建连线"
-            onClick={() => {
-              const canvas = document.querySelector<HTMLElement>(".canvas");
-              if (!canvas) return;
-              const cam = selectCamera(useWorkspace.getState()) ?? DEFAULT_CAMERA;
-              useWorkspace.getState().addFreeConnector((canvas.clientWidth / 2 - cam.x) / cam.zoom,
-                (canvas.clientHeight / 2 - cam.y) / cam.zoom);
+          <button type="button" className="tool-btn tool-connector" title="单击或拖到画布上新建连线" aria-label="新建连线"
+            onPointerDown={startConnectorDrag}
+            onClick={(event) => { if (event.detail === 0) addConnectorAtCenter(); }}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" || event.key === " ") { event.preventDefault(); addConnectorAtCenter(); }
             }}>
             <span className="tool-icon"><MoveRight size={19} strokeWidth={1.8} /></span>
             <span className="tool-label">连线</span>
@@ -242,9 +303,9 @@ export function Toolbar({ toolSnap }: { toolSnap: React.RefObject<ToolSnap | nul
             <li><b>双击</b>画布空白处：新建便签</li>
             <li><b>双击</b>文件夹图标：进入下一层画布</li>
             <li><b>单击文件夹名字</b>：就地重命名（回车或点别处保存，Esc 取消）</li>
-            <li><b>直接按住卡片拖动</b>：自由摆放，图片也一样（单击仍然是编辑文字）</li>
+            <li><b>直接按住卡片拖动</b>：自由摆放，图片也一样。双击便签进入文字编辑。</li>
             <li><b>卡片拖进 / 拖出分组</b>：也可以直接拖动分组标题来移动整个分组</li>
-            <li><b>连接卡片</b>：鼠标移到卡片上，从边缘圆点拖到另一张卡片；点选连线按 Delete 删除，右键可改颜色、粗细、实线 / 虚线 / 点线，或反向、删除</li>
+            <li><b>连线</b>：单击或拖动左侧的连线工具创建连线，再拖动两端连接对象，拖动中间的点调整弧度。按 Delete 删除，右键可修改样式或反向。</li>
             <li><b>右键文件夹 → 更换图标</b>：160 个内置图标分成 10 大类，也可以用自己的图片当图标</li>
             <li><b>右键</b>卡片 / 分组：换颜色、复制、重命名、删除</li>
             <li><b>文件夹 / 卡片自动对齐</b>：拖动文件夹靠近其他文件夹时会自动并排/并列磁吸对齐并显示参考线（按住 <b>Alt</b> 暂时关闭吸附）</li>
