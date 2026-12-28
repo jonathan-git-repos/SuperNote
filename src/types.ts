@@ -34,6 +34,9 @@ export interface BaseCard {
   id: string;
   type: CardType;
   color: CardColor;
+  /** Manual sizes only. Unset height follows the content. */
+  height?: number;
+  columnWidth?: number;
 }
 
 export interface NoteCard extends BaseCard {
@@ -112,6 +115,7 @@ export interface Column {
   x: number;
   y: number;
   width: number;
+  height?: number;
   collapsed?: boolean;
   cards: Card[];
 }

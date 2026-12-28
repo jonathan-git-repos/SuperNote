@@ -1,8 +1,8 @@
-import { useRef, type PointerEvent as ReactPointerEvent } from "react";
+import { type PointerEvent as ReactPointerEvent } from "react";
 import { Minus, Plus } from "lucide-react";
-import type { Column, ColumnTone } from "../types";
-import { clamp, COLUMN_MAX_WIDTH, COLUMN_MIN_WIDTH } from "../lib/model";
-import { selectCamera, useWorkspace } from "../store/useWorkspace";
+import type { Card, Column, ColumnTone } from "../types";
+import { useItemResize } from "./useItemResize";
+import { useWorkspace } from "../store/useWorkspace";
 import { CardView, ConnectHandles } from "./Cards";
 import { Editable } from "./Editable";
 
@@ -14,7 +14,7 @@ interface ColumnViewProps {
 }
 
 export function ColumnView({ column, selected, selectedCardId, onDragStart }: ColumnViewProps) {
-  const colRef = useRef<HTMLElement>(null);
+  const resize = useItemResize({ column });
   const st = useWorkspace.getState;
 
   /**
@@ -35,47 +35,11 @@ export function ColumnView({ column, selected, selectedCardId, onDragStart }: Co
     onDragStart(event);
   };
 
-  const startResize = (event: ReactPointerEvent): void => {
-    if (event.button !== 0) return;
-    if (document.querySelector(".canvas.space-pan")) return;
-    event.preventDefault();
-    event.stopPropagation();
-    const el = colRef.current;
-    if (!el) return;
-    const cam = selectCamera(st()) ?? { x: 0, y: 0, zoom: 1 };
-    const zoom = cam.zoom || 1;
-    const startX = event.clientX;
-    const origWidth = column.width;
-    let width = origWidth;
-    let moved = false;
-    el.classList.add("is-resizing");
-    const onMove = (ev: PointerEvent): void => {
-      width = clamp(origWidth + (ev.clientX - startX) / zoom, COLUMN_MIN_WIDTH, COLUMN_MAX_WIDTH);
-      if (Math.abs(width - origWidth) > 1) moved = true;
-      el.style.width = `${width}px`;
-      // Connectors attached to cards in this column follow the live resize.
-      window.dispatchEvent(new Event("mila:layout"));
-    };
-    const onUp = (): void => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-      window.removeEventListener("pointercancel", onUp);
-      el.classList.remove("is-resizing");
-      if (moved) st().resizeColumn(column.id, width);
-      else el.style.width = `${origWidth}px`;
-      window.dispatchEvent(new Event("mila:layout"));
-    };
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-    window.addEventListener("pointercancel", onUp);
-  };
-
   return (
     <section
-      ref={colRef}
       className={`column tone-${column.tone}${column.collapsed ? " is-collapsed" : ""}${selected ? " is-selected" : ""}`}
       data-column-id={column.id}
-      style={{ left: column.x, top: column.y, width: column.width }}
+      {...resize.attributes}
       aria-label={`分组：${column.title}`}
     >
       <ConnectHandles />
@@ -127,24 +91,21 @@ export function ColumnView({ column, selected, selectedCardId, onDragStart }: Co
       >
         {column.cards.length === 0 && <div className="column-empty">把卡片拖到这里，或双击新建便签</div>}
         {column.cards.map((card) => (
-          <div
-            key={card.id}
-            className={`column-card-slot${selectedCardId === card.id ? " selected" : ""}`}
-            data-card-id={card.id}
-          >
-            <CardView card={card} columnId={column.id} free={false} />
-          </div>
+          <ColumnSlot key={card.id} card={card} columnId={column.id} selected={selectedCardId === card.id} />
         ))}
       </div>
-
-      <div
-        className="column-resize"
-        role="separator"
-        aria-label="拖动调整分组宽度"
-        title="拖动调整分组宽度"
-        onPointerDown={startResize}
-      />
+      {resize.handles}
     </section>
+  );
+}
+
+function ColumnSlot({ card, columnId, selected }: { card: Card; columnId: string; selected: boolean }) {
+  const resize = useItemResize({ card, columnId });
+  return (
+    <div className={`column-card-slot${selected ? " selected" : ""}`} data-card-id={card.id} {...resize.attributes}>
+      <CardView card={card} columnId={columnId} free={false} />
+      {resize.handles}
+    </div>
   );
 }
 

@@ -523,14 +523,14 @@ body.is-dragging-tool * {
 }
 
 .canvas[data-background="dots"] {
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect x='18' y='18' width='4' height='4' rx='1' fill='%23233245' opacity='.036'/%3E%3C/svg%3E");
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect x='18' y='18' width='4' height='4' rx='1' fill='%23233245' opacity='.051'/%3E%3C/svg%3E");
   background-size: var(--grid-size) var(--grid-size);
   background-position: var(--grid-x) var(--grid-y);
 }
 
 html[data-theme="dark"] .canvas[data-background="dots"] {
   background-color: #26231f;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect x='18' y='18' width='4' height='4' rx='1' fill='%23fff9f0' opacity='.025'/%3E%3C/svg%3E");
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect x='18' y='18' width='4' height='4' rx='1' fill='%23fff9f0' opacity='.038'/%3E%3C/svg%3E");
 }
 
 .bg-sample {
@@ -913,18 +913,6 @@ html[data-theme="dark"] .canvas[data-background="dots"] {
   background: #fafbfc;
   color: var(--muted);
   font-size: 12px;
-}
-
-.column-resize {
-  border-radius: 0;
-  background: linear-gradient(
-    135deg,
-    transparent 0 48%,
-    rgba(31, 36, 43, 0.24) 48% 56%,
-    transparent 56% 66%,
-    rgba(31, 36, 43, 0.24) 66% 74%,
-    transparent 74%
-  );
 }
 
 /* Drag & drop column highlight */
@@ -3875,17 +3863,6 @@ html[data-theme="dark"] .column-card-slot > .card:not(.folder-card) {
 html[data-theme="dark"] .column-empty {
   border-color: rgba(255, 250, 240, 0.14);
   background: rgba(0, 0, 0, 0.18);
-}
-
-html[data-theme="dark"] .column-resize {
-  background: linear-gradient(
-    135deg,
-    transparent 0 48%,
-    rgba(255, 250, 240, 0.28) 48% 56%,
-    transparent 56% 66%,
-    rgba(255, 250, 240, 0.28) 66% 74%,
-    transparent 74%
-  );
 }
 
 html[data-theme="dark"] .card .editable:focus {

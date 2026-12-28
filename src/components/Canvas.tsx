@@ -47,6 +47,7 @@ import {
   findCardInBoard,
   findItemLocation,
   FOLDER_SIZE,
+  FOLDER_INSET,
   round,
 } from "../lib/model";
 import {
@@ -63,13 +64,14 @@ import {
   useWorkspace,
 } from "../store/useWorkspace";
 import { CardView } from "./Cards";
+import { useItemResize } from "./useItemResize";
 import { ColumnView } from "./ColumnView";
 import {
   ConnectorsLayer,
   anchorForCard,
   connectorBoxElement,
   connectorWidth,
-  layoutConnectors,
+  type ConnectorPreview,
   connectorDash,
   draftCurve,
   facingSide,
@@ -262,13 +264,6 @@ function findConnectorSnap(
   return null;
 }
 
-function draftGeometry(canvas: HTMLElement, draft: Connector, zoom: number) {
-  const links = selectCurrentBoard(useWorkspace.getState())?.connectors ?? [];
-  const neighbors = links.filter((c) => c.id !== draft.id &&
-    (c.from === draft.from || c.to === draft.from || c.from === draft.to || c.to === draft.to));
-  return layoutConnectors(canvas, [...neighbors, draft], zoom).find((g) => g.id === draft.id);
-}
-
 export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: CanvasProps) {
   const board = useWorkspace(selectCurrentBoard) as BoardNode | null;
   const camera = useWorkspace(selectCamera);
@@ -282,6 +277,7 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
   const stageRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
   const worldRef = useRef<HTMLDivElement>(null);
+  const [preview, setPreview] = useState<ConnectorPreview | null>(null);
   const draftPathRef = useRef<SVGPathElement>(null);
   const draftArrowRef = useRef<SVGPathElement>(null);
   const draftDotRef = useRef<SVGCircleElement>(null);
@@ -533,6 +529,12 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
     const onWheel = (event: WheelEvent): void => {
       const target = event.target as HTMLElement | null;
       if (target?.closest(".zoom-bar")) return;
+      if (!event.ctrlKey && !event.metaKey) {
+        for (let el = target; el && el !== canvas; el = el.parentElement) {
+          if (el.matches(".card-content, .column-cards") && el.scrollHeight > el.clientHeight &&
+              getComputedStyle(el).overflowY === "auto") return;
+        }
+      }
       event.preventDefault();
       const state = useWorkspace.getState();
       const c = selectCamera(state) ?? DEFAULT_CAMERA;
@@ -813,12 +815,11 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
       const found = findConnectorSnap(canvas, cRect, px, py, endpointId, anchor.point);
       if (found) {
         snap = { cardId: found.cardId, side: found.side };
-        const curve = draftGeometry(canvas, {
-          id: "draft", from: endpointId, fromSide: side, to: found.cardId, toSide: found.side,
-        }, cam.zoom);
-        if (!curve) return;
-        pathEl.setAttribute("d", curve.d);
-        arrowEl.setAttribute("d", curve.arrow);
+        if (lastSnapKey !== `${found.cardId}:${found.side}`) {
+          setPreview({ path: pathEl, arrow: arrowEl, connector: {
+            id: "draft", from: endpointId, fromSide: side, to: found.cardId, toSide: found.side,
+          } });
+        }
         dotEl.style.opacity = "0";
         ringEl.style.opacity = "0";
         layerEl.classList.add("is-snapped");
@@ -830,6 +831,7 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
         setTarget(found.cardEl, found.side);
       } else {
         snap = null;
+        if (lastSnapKey) setPreview(null);
         lastSnapKey = "";
         pathEl.setAttribute("d", draftCurve(anchor.point, anchor.normal, { x: px, y: py }));
         arrowEl.removeAttribute("d");
@@ -842,6 +844,7 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
       }
     };
     const clearDraft = (): void => {
+      setPreview(null);
       pathEl.removeAttribute("d");
       arrowEl.removeAttribute("d");
       dotEl.setAttribute("cx", "-20");
@@ -976,12 +979,11 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
       const found = findConnectorSnap(canvas, cRect, px, py, fixedCardId, fixedAnchor.point);
       if (found) {
         snap = { cardId: found.cardId, side: found.side };
-        const curve = draftGeometry(canvas, end === "to"
-          ? { ...connector, to: found.cardId, toSide: found.side }
-          : { ...connector, from: found.cardId, fromSide: found.side }, cam.zoom);
-        if (!curve) return;
-        pathEl.setAttribute("d", curve.d);
-        arrowEl.setAttribute("d", curve.arrow);
+        if (lastSnapKey !== `${found.cardId}:${found.side}`) {
+          setPreview({ path: pathEl, arrow: arrowEl, connector: end === "to"
+            ? { ...connector, to: found.cardId, toSide: found.side }
+            : { ...connector, from: found.cardId, fromSide: found.side } });
+        }
         dotEl.style.opacity = "0";
         ringEl.style.opacity = "0";
         layerEl.classList.add("is-snapped");
@@ -994,6 +996,7 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
         setTarget(found.cardEl, found.side);
       } else {
         snap = null;
+        if (lastSnapKey) setPreview(null);
         lastSnapKey = "";
         pathEl.setAttribute("d", draftCurve(fixedAnchor.point, fixedAnchor.normal, { x: px, y: py }));
         arrowEl.removeAttribute("d");
@@ -1007,6 +1010,7 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
       }
     };
     const clearDraft = (): void => {
+      setPreview(null);
       pathEl.removeAttribute("d");
       arrowEl.removeAttribute("d");
       dotEl.setAttribute("cx", "-20");
@@ -1084,6 +1088,7 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
     const visibleWidth = isFolder ? el?.querySelector<HTMLElement>(".folder-tile")?.offsetWidth || 92 : width;
     return {
       id: free.card.id, x: free.x + (width - visibleWidth) / 2, y: free.y,
+      centerHeight: isFolder ? el?.querySelector<HTMLElement>(".folder-tile")?.offsetHeight : undefined,
       width: visibleWidth, height: el?.offsetHeight || (isFolder ? 132 : 140), isFolder,
     };
   }, []);
@@ -1570,7 +1575,7 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
     const zoom = selectCamera(state0)?.zoom ?? 1;
     const others = [...boardNow.freeCards.map(measureFreeBox), ...boardNow.columns.map(measureColumnBox)];
     const folder = loc.card.type === "folder";
-    const freeWidth = folder ? FOLDER_SIZE : NOTE_WIDTH;
+    const freeWidth = loc.card.columnWidth ?? (folder ? FOLDER_SIZE : NOTE_WIDTH);
     let placement: Point | null = null;
     const rect = cardEl.getBoundingClientRect();
     const grabOffsetX = event.clientX - rect.left;
@@ -1607,7 +1612,14 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
         window.getSelection()?.removeAllRanges();
         document.body.classList.add("is-dragging-card");
         ghost = document.createElement("div");
-        ghost.className = "drag-ghost";
+        ghost.className = folder ? "drag-ghost free-folder" : "drag-ghost";
+        if (loc.card.height) {
+          if (folder) ghost.style.setProperty("--tile-height", loc.card.height + "px");
+          else {
+            ghost.dataset.sized = "true";
+            ghost.style.height = loc.card.height + "px";
+          }
+        }
         ghost.style.left = `${rect.left}px`;
         ghost.style.top = `${rect.top}px`;
         ghost.style.width = `${freeWidth}px`;
@@ -1626,10 +1638,10 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
         const left = lastX - grabOffsetX;
         const top = lastY - grabOffsetY;
         const world = screenToWorld(left, top);
-        const inset = folder ? (FOLDER_SIZE - 92) / 2 : 0;
+        const inset = folder ? FOLDER_INSET : 0;
         const snap = snapDrag({
           id: cardId, x: world.x + inset, y: world.y, width: freeWidth - inset * 2,
-          height: ghost.offsetHeight, isFolder: folder,
+          height: ghost.offsetHeight, isFolder: folder, centerHeight: folder ? loc.card.height : undefined,
         }, others, zoom, ev.altKey || dropTarget.kind === "column");
         placement = { x: snap.x - inset, y: snap.y };
         ghost.style.left = `${left + (placement.x - world.x) * zoom}px`;
@@ -1741,6 +1753,7 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
         onDragStart={(event) => event.preventDefault()}
       >
         <ConnectorsLayer
+          preview={preview}
           board={board}
           canvasRef={canvasRef}
           zoom={cam.zoom}
@@ -1968,16 +1981,17 @@ interface FreeCardItemProps {
 }
 
 function FreeCardItem({ free, selected, onStartDrag }: FreeCardItemProps) {
-  const width = free.card.type === "folder" ? FOLDER_SIZE : free.width || 288;
+  const resize = useItemResize({ free });
   return (
     <div
       className={`free-card free-${free.card.type}${selected ? " selected" : ""}`}
       data-free-id={free.card.id}
       data-card-id={free.card.id}
-      style={{ left: free.x, top: free.y, width }}
+      {...resize.attributes}
       onPointerDown={(event) => onStartDrag(event, free.card.id)}
     >
       <CardView card={free.card} free />
+      {resize.handles}
     </div>
   );
 }

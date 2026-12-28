@@ -1616,13 +1616,12 @@ textarea {
   cursor: grabbing;
 }
 
-.column.is-resizing {
+.column[data-resizing] {
   box-shadow: var(--shadow-md);
 }
 
 .column.is-collapsed .column-cards,
-.column.is-collapsed .column-footer,
-.column.is-collapsed .column-resize {
+.column.is-collapsed .column-footer {
   display: none;
 }
 
@@ -1850,34 +1849,6 @@ textarea {
 .col-add-icon:hover {
   background: rgba(50, 45, 30, 0.09);
   color: var(--text);
-}
-
-.column-resize {
-  position: absolute;
-  right: 3px;
-  bottom: 3px;
-  width: 18px;
-  height: 18px;
-  border-radius: 0 0 14px 0;
-  cursor: nwse-resize;
-  opacity: 0;
-  background: linear-gradient(
-    135deg,
-    transparent 0 48%,
-    rgba(60, 52, 38, 0.38) 48% 56%,
-    transparent 56% 66%,
-    rgba(60, 52, 38, 0.38) 66% 74%,
-    transparent 74%
-  );
-  transition: opacity 0.14s ease;
-}
-
-.column:hover .column-resize {
-  opacity: 0.65;
-}
-
-.column-resize:hover {
-  opacity: 1;
 }
 
 .add-column-btn {

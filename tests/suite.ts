@@ -2412,6 +2412,83 @@ test("diagonal and straight arrows to the same side have separate tips", async (
   assert(links[0].b.normal.y < 0 && links[2].b.normal.y > 0, "curves enter at opposite angles");
 });
 
+test("manually resized folders keep dimensions through duplication and grouping", async () => {
+  await resetWithBoard();
+  state().addColumnAtEnd();
+  await state().addAtCenter("folder");
+  const id = board().freeCards[0].card.id;
+  const columnId = board().columns[0].id;
+  state().applyChange((b) => {
+    b.freeCards[0].width = 241;
+    b.freeCards[0].card.height = 163;
+    b.columns[0].height = 440;
+  });
+  state().duplicateCard(id);
+  eq(board().freeCards[1].width, 241);
+  eq(board().freeCards[1].card.height, 163);
+  state().moveCardTo(id, { kind: "column", columnId, index: 0 });
+  eq(board().columns[0].cards[0].columnWidth, 241);
+  state().moveCardTo(id, { kind: "free", x: 40, y: 50 });
+  const free = board().freeCards.find((item) => item.card.id === id)!;
+  eq([free.width, free.card.height, board().columns[0].height], [241, 163, 440]);
+});
+
+test("near-coincident targets on uneven rows keep the arch within view", async () => {
+  const { anchorOnRect, routeConnections } = await import("../src/components/Connectors");
+  const anchor = (left: number, top: number) => anchorOnRect({ left, top, width: 176, height: 90 }, "top");
+  const curves = routeConnections([0, 1].map((i) => ({
+    connector: { id: "arc" + i, from: "source", to: "target" + i },
+    a: anchor(0, 150), b: anchor(400 + i * 0.1, 150 + i * 44), width: 1.4,
+  })), 0.575);
+  for (const curve of curves) {
+    const coords = curve.d.match(/-?[\d.]+/g)!.map(Number);
+    assert(coords.every((value, index) => index % 2 === 0 || value > 0), "arch should not shoot off screen");
+  }
+});
+
+test("actual nested paths stay separated on every edge at the same screen coordinate", async () => {
+  const { anchorOnRect, routeConnections } = await import("../src/components/Connectors");
+  for (const side of ["top", "bottom", "left", "right"] as const) {
+    for (const zoom of [0.22, 0.575, 1, 2.5]) for (const sign of [1, -1]) {
+      const horizontal = side === "top" || side === "bottom";
+      const anchor = (along: number, depth: number) => anchorOnRect({
+        left: zoom * (horizontal ? along : depth), top: zoom * (horizontal ? depth : along),
+        width: 288 * zoom, height: 132 * zoom,
+      }, side);
+      const links = [2, 1, 3].map((i) => {
+        const a = anchor(0, 0), b = anchor(i * sign * 350, i === 2 ? 12 : 0);
+        const reverse = i === 2;
+        return {
+          connector: { id: String(i), from: reverse ? "other" + i : "shared", to: reverse ? "shared" : "other" + i },
+          a: reverse ? b : a, b: reverse ? a : b, width: 1.4,
+        };
+      });
+      const arcs = routeConnections(links, zoom).sort((a, b) => Number(a.id) - Number(b.id)).map((g) => {
+        const p = g.d.match(/-?[\d.]+/g)!.map(Number);
+        const along = horizontal ? 0 : 1;
+        const point = (t: number, axis: number) => (1-t)**3 * p[axis] + 3*t*(1-t)**2 * p[2+axis]
+          + 3*t*t*(1-t) * p[4+axis] + t**3 * p[6+axis];
+        return { x: (t: number) => point(t, along),
+          h: (t: number) => point(t, 1-along) * (side === "top" || side === "left" ? -1 : 1) };
+      });
+      for (let i = 1; i < arcs.length; i++) {
+        const inner = arcs[i-1], outer = arcs[i];
+        const increasing = outer.x(1) > outer.x(0);
+        for (let j = 0; j <= 160; j++) {
+          const t = j / 160, x = inner.x(t);
+          let l = 0, r = 1;
+          for (let k = 0; k < 25; k++) {
+            const mid = (l + r) / 2;
+            if ((outer.x(mid) < x) === increasing) l = mid;
+            else r = mid;
+          }
+          assert(outer.h(l) > inner.h(t) + 2, `crossing on ${side} at zoom ${zoom}, t=${t}`);
+        }
+      }
+    }
+  }
+});
+
 test("same-side nested arch connectors strictly wrap shorter inner arches without crossing", async () => {
   const { connectorHandleLength } = await import("../src/components/Connectors");
   const up = { x: 0, y: -1 };

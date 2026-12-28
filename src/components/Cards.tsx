@@ -739,13 +739,15 @@ export function CardView({ card, columnId, free }: CardViewProps) {
       onDoubleClick={handleDoubleClick}
     >
       <ConnectHandles />
-      {card.type === "note" && <NoteCardView card={card} columnId={columnId} />}
-      {card.type === "calendar" && <CalendarCardView card={card} columnId={columnId} />}
-      {card.type === "todo" && <TodoCardView card={card} columnId={columnId} />}
-      {card.type === "link" && <LinkCardView card={card} columnId={columnId} />}
-      {card.type === "image" && <ImageCardView card={card} columnId={columnId} />}
-      {card.type === "folder" && <FolderCardView card={card} columnId={columnId} />}
-      {card.type === "doc" && <DocCardView card={card} columnId={columnId} />}
+      <div className="card-content">
+        {card.type === "note" && <NoteCardView card={card} columnId={columnId} />}
+        {card.type === "calendar" && <CalendarCardView card={card} columnId={columnId} />}
+        {card.type === "todo" && <TodoCardView card={card} columnId={columnId} />}
+        {card.type === "link" && <LinkCardView card={card} columnId={columnId} />}
+        {card.type === "image" && <ImageCardView card={card} columnId={columnId} />}
+        {card.type === "folder" && <FolderCardView card={card} columnId={columnId} />}
+        {card.type === "doc" && <DocCardView card={card} columnId={columnId} />}
+      </div>
     </article>
   );
 }

@@ -27,7 +27,7 @@ export const FOLDER_SIZE = 152;
 export const COLUMN_WIDTH = 308;
 export const COLUMN_GAP = 12;
 export const COLUMN_MIN_WIDTH = 248;
-export const COLUMN_MAX_WIDTH = 560;
+export const FOLDER_INSET = 30;
 
 export function createNote(title = "", body = "", color: CardColor = "white"): NoteCard {
   return { id: uid("note"), type: "note", color, title, body };

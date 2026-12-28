@@ -17,8 +17,6 @@ import type {
 import {
   clamp,
   cloneCardWithNewIds,
-  COLUMN_MAX_WIDTH,
-  COLUMN_MIN_WIDTH,
   COLUMN_WIDTH,
   createCalendar,
   createColumn,
@@ -164,7 +162,6 @@ interface StoreState {
     target: { kind: "column"; columnId: string; index: number } | { kind: "free"; x: number; y: number },
   ) => void;
   moveColumn: (columnId: string, x: number, y: number) => void;
-  resizeColumn: (columnId: string, width: number) => void;
   toggleColumnCollapsed: (columnId: string) => void;
   /**
    * Link two cards on the current board. Cards can have many incoming and outgoing lines; only an
@@ -1070,7 +1067,7 @@ export const useWorkspace = create<StoreState>((set, get) => ({
       if (!cardSet.has(free.card.id)) continue;
       const copy = cloneCardWithNewIds(free.card);
       idMap.set(free.card.id, copy.id);
-      const width = copy.type === "folder" ? FOLDER_SIZE : free.width || NOTE_WIDTH;
+      const width = free.width || (copy.type === "folder" ? FOLDER_SIZE : NOTE_WIDTH);
       newFreeItems.push(createFreeCard(copy, round(free.x + 28), round(free.y + 28), width));
     }
     for (const col of board.columns) {
@@ -1146,6 +1143,10 @@ export const useWorkspace = create<StoreState>((set, get) => ({
       } else {
         const index = Math.max(0, Math.min(destCol.cards.length, Math.round(target.index)));
         const copy = structuredClone(card);
+        if (!loc.column) {
+          const width = board.freeCards[loc.freeIndex].width;
+          if (width !== (card.type === "folder" ? FOLDER_SIZE : NOTE_WIDTH)) copy.columnWidth = width;
+        }
         state.applyChange((current) => {
           if (loc.column) {
             const src = current.columns.find((c) => c.id === loc.column!.id);
@@ -1168,8 +1169,9 @@ export const useWorkspace = create<StoreState>((set, get) => ({
       state.moveFreeCard(cardId, fx, fy);
       return;
     }
-    const width = card.type === "folder" ? FOLDER_SIZE : NOTE_WIDTH;
+    const width = card.columnWidth ?? (card.type === "folder" ? FOLDER_SIZE : NOTE_WIDTH);
     const copy = structuredClone(card);
+    delete copy.columnWidth;
     state.applyChange((current) => {
       const src = current.columns.find((c) => c.id === loc.column!.id);
       if (src) src.cards = src.cards.filter((c) => c.id !== cardId);
@@ -1185,13 +1187,6 @@ export const useWorkspace = create<StoreState>((set, get) => ({
         col.x = round(x);
         col.y = round(y);
       }
-    });
-  },
-
-  resizeColumn: (columnId, width) => {
-    get().applyChange((board) => {
-      const col = board.columns.find((c) => c.id === columnId);
-      if (col) col.width = Math.round(clamp(width, COLUMN_MIN_WIDTH, COLUMN_MAX_WIDTH));
     });
   },
 
@@ -1407,7 +1402,7 @@ export const useWorkspace = create<StoreState>((set, get) => ({
       set({ selection: { kind: "card", id: copy.id, columnId: loc.column.id } });
     } else {
       const original = board.freeCards[loc.freeIndex];
-      const width = copy.type === "folder" ? FOLDER_SIZE : original.width || NOTE_WIDTH;
+      const width = original.width || (copy.type === "folder" ? FOLDER_SIZE : NOTE_WIDTH);
       const newFree = createFreeCard(copy, round(original.x + 26), round(original.y + 26), width);
       state.applyChange((current) => {
         const idx = current.freeCards.findIndex((f) => f.card.id === cardId);

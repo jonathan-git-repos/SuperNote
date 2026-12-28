@@ -158,12 +158,7 @@ export function connectorDash(style: ConnectorLineStyle, width: number = DEFAULT
   return `${dash} ${dash}`;
 }
 
-/**
- * Compute cubic Bézier handle length for a connector.
- * For same-side arches (e.g. top→top, bottom→bottom, left→left, right→right), handle length grows
- * super-linearly with span (never prematurely capped at 150px) plus optional `archLift` for nested
- * sibling arcs, guaranteeing that longer outer arcs cleanly wrap around shorter inner arcs without crossing.
- */
+/** Base curvature. Nested spans can request additional clearance after port placement. */
 export function connectorHandleLength(
   p1: Point,
   n1: Point,
@@ -177,10 +172,8 @@ export function connectorHandleLength(
   const sameNormal = n1.x * n2.x + n1.y * n2.y > 0.5;
   if (sameNormal) {
     const worldDist = dist / safeZoom;
-    // Low-profile super-linear handle growth: keeps vertical footprint sleek and compact while
-    // strictly ensuring k/dist increases with span so outer arcs always wrap inner arcs cleanly.
     const baseK = Math.max(24 * safeZoom, dist * 0.11 * Math.pow(Math.max(1, worldDist / 260), 0.08));
-    return Math.min(360 * safeZoom, baseK + archLift);
+    return Math.min(360 * safeZoom, baseK) + archLift;
   }
   return Math.max(28 * safeZoom, Math.min(150 * safeZoom, dist * 0.42));
 }
@@ -195,7 +188,7 @@ interface Connection {
 // Keep a straight run on the midline. Let oblique branches approach at their
 // own angles, spreading both incoming and outgoing endpoints on a shared edge.
 export function spreadEndpoints(links: Connection[]): void {
-  type Port = { anchor: Anchor; offset: number; ratio: number; width: number };
+  type Port = { anchor: Anchor; offset: number; order: number; arch: boolean; width: number };
   const edges = new Map<string, Port[]>();
   function add(id: string, anchor: Anchor, other: Anchor, width: number) {
     const { point, normal: n, span } = anchor;
@@ -211,7 +204,11 @@ export function spreadEndpoints(links: Connection[]): void {
       : 0;
     const key = id + ":" + n.x + ":" + n.y;
     const ports = edges.get(key) ?? [];
-    ports.push({ anchor, offset, ratio, width });
+    // On the same edge, the farthest arch starts behind the nearest one.
+    // Use signed distance, independent of creation order and arrow direction.
+    const arch = n.x === other.normal.x && n.y === other.normal.y;
+    const order = arch ? Math.sign(along) * (1 + 1 / (1 + Math.abs(along))) : ratio;
+    ports.push({ anchor, offset, order, arch, width });
     edges.set(key, ports);
   }
   for (const { connector, a, b, width } of links) {
@@ -219,15 +216,18 @@ export function spreadEndpoints(links: Connection[]): void {
     add(connector.to, b, a, width);
   }
   for (const ports of edges.values()) {
-    ports.sort((p, q) => p.ratio - q.ratio);
+    ports.sort((p, q) => p.order - q.order);
     const span = ports[0].anchor.span;
     const limit = span * 0.37;
     const spacing = Math.min(2 * limit / Math.max(1, ports.length - 1),
       Math.max(9, ...ports.map((p) => 6 * p.width)));
     // Project offsets into non-overlapping slots, moving straight lines last.
-    const middle = ports.reduce((i, p, j) => Math.abs(p.ratio) < Math.abs(ports[i].ratio) ? j : i, 0);
-    const offsets = ports.map((p, i) => Math.max(-limit + i * spacing,
-      Math.min(limit - (ports.length - i - 1) * spacing, p.offset)));
+    const middle = ports.reduce((i, p, j) => Math.abs(p.order) < Math.abs(ports[i].order) ? j : i, 0);
+    const onlyArches = ports.every((p) => p.arch);
+    const offsets = onlyArches
+      ? ports.map((_, i) => (i - (ports.length - 1) / 2) * spacing)
+      : ports.map((p, i) => Math.max(-limit + i * spacing,
+          Math.min(limit - (ports.length - i - 1) * spacing, p.offset)));
     for (let i = middle - 1; i >= 0; i--) offsets[i] = Math.min(offsets[i], offsets[i + 1] - spacing);
     for (let i = middle + 1; i < ports.length; i++) offsets[i] = Math.max(offsets[i], offsets[i - 1] + spacing);
     ports.forEach(({ anchor, offset }, i) => {
@@ -247,6 +247,10 @@ export function connectorWidth(width: number | undefined, zoom: number): number 
   return width ?? DEFAULT_CONNECTOR_WIDTH * Math.min(1.25, Math.max(0.84, zoom));
 }
 
+function arrowInset(p1: Point, p2: Point, width: number) {
+  return Math.min(7 * Math.sqrt(width / DEFAULT_CONNECTOR_WIDTH), Math.hypot(p2.x - p1.x, p2.y - p1.y) * 0.45);
+}
+
 export function connectorCurve(
   p1: Point,
   n1: Point,
@@ -255,22 +259,26 @@ export function connectorCurve(
   width: number = DEFAULT_CONNECTOR_WIDTH,
   archLift = 0,
   zoom = 1,
+  stems = { start: 0, end: 0 },
 ): { d: string; arrow: string } {
   const rawK = connectorHandleLength(p1, n1, p2, n2, archLift, zoom);
   const angled = n1.x * n1.y !== 0 || n2.x * n2.y !== 0;
   const k = angled ? Math.min(rawK, 0.35 * Math.hypot(p2.x - p1.x, p2.y - p1.y)) : rawK;
-  const scale = Math.sqrt(width / DEFAULT_CONNECTOR_WIDTH);
   const ux = -n2.x;
   const uy = -n2.y;
-  const back = Math.min(7 * scale, Math.hypot(p2.x - p1.x, p2.y - p1.y) * 0.45);
+  const back = arrowInset(p1, p2, width);
   const half = back * 0.47;
   const bx = p2.x - ux * back;
   const by = p2.y - uy * back;
   const inset = back * 0.9;
   const end = { x: p2.x - ux * inset, y: p2.y - uy * inset };
-  const c1 = { x: p1.x + n1.x * k, y: p1.y + n1.y * k };
-  const c2 = { x: end.x + n2.x * k, y: end.y + n2.y * k };
-  const d = `M ${r(p1.x)} ${r(p1.y)} C ${r(c1.x)} ${r(c1.y)}, ${r(c2.x)} ${r(c2.y)}, ${r(end.x)} ${r(end.y)}`;
+  const startBend = { x: p1.x + stems.start * n1.x, y: p1.y + stems.start * n1.y };
+  const endBend = { x: end.x + stems.end * n2.x, y: end.y + stems.end * n2.y };
+  const c1 = { x: startBend.x + n1.x * k, y: startBend.y + n1.y * k };
+  const c2 = { x: endBend.x + n2.x * k, y: endBend.y + n2.y * k };
+  const pair = (p: Point) => `${r(p.x)} ${r(p.y)}`;
+  const d = `M ${pair(p1)}` + (stems.start ? ` L ${pair(startBend)}` : "")
+    + ` C ${pair(c1)}, ${pair(c2)}, ${pair(endBend)}` + (stems.end ? ` L ${pair(end)}` : "");
   const arrow = `M ${r(p2.x)} ${r(p2.y)} L ${r(bx - uy * half)} ${r(by + ux * half)} L ${r(bx + uy * half)} ${r(by - ux * half)} Z`;
   return { d, arrow };
 }
@@ -317,16 +325,7 @@ function sameGeometry(a: ConnectorGeometry[], b: ConnectorGeometry[]): boolean {
 
 export function layoutConnectors(canvas: HTMLElement, connectors: Connector[], zoom: number): ConnectorGeometry[] {
   const cRect = canvas.getBoundingClientRect();
-  const measured: Array<{
-    connector: Connector;
-    fromSide: ConnectorSide;
-    toSide: ConnectorSide;
-    a: Anchor;
-    b: Anchor;
-    width: number;
-    dist: number;
-    sameNormal: boolean;
-  }> = [];
+  const measured: Connection[] = [];
   for (const connector of connectors) {
     const fromEl = findEndpointElement(canvas, connector.from);
     const toEl = findEndpointElement(canvas, connector.to);
@@ -340,50 +339,91 @@ export function layoutConnectors(canvas: HTMLElement, connectors: Connector[], z
     const a = anchorForCard(fromEl, fromSide, cRect);
     const b = anchorForCard(toEl, toSide, cRect);
     const width = connectorWidth(connector.width, zoom);
-    const dist = Math.hypot(b.point.x - a.point.x, b.point.y - a.point.y);
-    const sameNormal = a.normal.x * b.normal.x + a.normal.y * b.normal.y > 0.5;
-    measured.push({ connector, fromSide, toSide, a, b, width, dist, sameNormal });
+    measured.push({ connector, a, b, width });
   }
+  return routeConnections(measured, zoom);
+}
 
+// A same-side cubic advances by u = 3t² - 2t³ along its edge. At that
+// position its outward height is the endpoint baseline plus 3t(1-t)k.
+// Compare curves at matching screen positions, not matching Bézier times.
+export function routeConnections(measured: Connection[], zoom: number): ConnectorGeometry[] {
   spreadEndpoints(measured);
+  const arches = measured.flatMap((link) => {
+    const { a, b, width } = link;
+    const n = a.normal;
+    if (n.x !== b.normal.x || n.y !== b.normal.y || (n.x && n.y)) return [];
+    const axis = n.x ? "y" : "x";
+    const x = a.point[axis], y = b.point[axis];
+    if (Math.abs(x - y) < 1) return [];
+    const start = a.point.x * n.x + a.point.y * n.y;
+    const end = b.point.x * n.x + b.point.y * n.y + arrowInset(a.point, b.point, width) * 0.9;
+    const base = connectorHandleLength(a.point, n, b.point, n, 0, zoom);
+    return [{ link, left: Math.min(x, y), span: Math.abs(y - x), low: x < y ? start : end,
+      high: x < y ? end : start, forward: x < y, leftStem: 0, rightStem: 0, base, k: base }];
+  }).sort((a, b) => a.span - b.span);
 
-  // Group same-side arches sharing an endpoint & going in the same direction so longer outer arches
-  // get a clean progressive lift and gracefully wrap around shorter inner arches with zero crossing.
-  const groups = new Map<string, Array<{ id: string; dist: number }>>();
-  const addGroup = (key: string, id: string, dist: number): void => {
-    const arr = groups.get(key);
-    if (arr) arr.push({ id, dist });
-    else groups.set(key, [{ id, dist }]);
-  };
-  for (const m of measured) {
-    if (!m.sameNormal) continue;
-    const isVerticalNormal = Math.abs(m.a.normal.y) > 0.5;
-    const deltaFrom = isVerticalNormal ? m.b.point.x - m.a.point.x : m.b.point.y - m.a.point.y;
-    const dirFrom = deltaFrom >= 0 ? "+" : "-";
-    const dirTo = deltaFrom >= 0 ? "-" : "+";
-    addGroup(`from:${m.connector.from}:${m.fromSide}:${dirFrom}`, m.connector.id, m.dist);
-    addGroup(`to:${m.connector.to}:${m.toSide}:${dirTo}`, m.connector.id, m.dist);
-  }
-  const rankById = new Map<string, number>();
-  for (const list of groups.values()) {
-    if (list.length < 2) continue;
-    list.sort((x, y) => x.dist - y.dist);
-    list.forEach((item, idx) => {
-      rankById.set(item.id, Math.max(rankById.get(item.id) ?? 0, idx));
+  const lifts = new Map<Connection, { lift: number; start: number; end: number }>();
+  for (let i = 0; i < arches.length; i++) {
+    const outer = arches[i];
+    for (let j = 0; j < i; j++) {
+      const inner = arches[j];
+      const a = outer.link.a.normal, b = inner.link.a.normal;
+      if (a.x !== b.x || a.y !== b.y || inner.left <= outer.left ||
+          inner.left + inner.span >= outer.left + outer.span) continue;
+      const p = outer.link.connector, q = inner.link.connector;
+      const shared = p.from === q.from || p.from === q.to || p.to === q.from || p.to === q.to;
+      if (!shared && Math.max(Math.abs(outer.low - inner.low), Math.abs(outer.high - inner.high)) > 12 * zoom + 8) continue;
+
+      const gap = Math.max(4, 2.5 * zoom, (inner.link.width + outer.link.width) * 1.4);
+      outer.k = Math.max(outer.k, inner.k + 14 * zoom);
+      const maxBend = Math.max(outer.base, inner.k) + Math.max(20 * zoom, 0.06 * outer.span, 8);
+      for (let step = 0; step <= 32; step++) {
+        const t = step / 32;
+        const u = t * t * (3 - 2 * t);
+        const height = inner.low + u * (inner.high - inner.low) + 3 * t * (1 - t) * inner.k;
+        // Bound nearly coincident endpoints while one node slides past another.
+        const v = Math.max(0.0001, Math.min(0.9999, (inner.left - outer.left + u * inner.span) / outer.span));
+        const s = 0.5 + Math.sin(Math.asin(2 * v - 1) / 3);
+        const baseline = outer.low + v * (outer.high - outer.low);
+        const weight = 3 * s * (1 - s);
+        const needed = height + gap - baseline;
+        outer.k = Math.max(outer.k, Math.min(maxBend, needed / weight));
+        // Uneven rows with almost coincident tips would otherwise pull the
+        // entire arch off screen. Extend the nearer vertical tangent instead.
+        const deficit = needed - weight * outer.k;
+        if (deficit < 0.1) continue;
+        if (v < 0.5) {
+          outer.leftStem += deficit / (1 - v);
+          outer.low += deficit / (1 - v);
+        } else {
+          outer.rightStem += deficit / v;
+          outer.high += deficit / v;
+        }
+      }
+    }
+    lifts.set(outer.link, {
+      lift: outer.k - outer.base,
+      start: outer.forward ? outer.leftStem : outer.rightStem,
+      end: outer.forward ? outer.rightStem : outer.leftStem,
     });
   }
-
-  const safeZoom = Math.max(0.15, zoom || 1);
   return measured.map((m) => {
-    const rank = rankById.get(m.connector.id) ?? 0;
-    const archLift = rank * 16 * safeZoom;
-    const curve = connectorCurve(m.a.point, m.a.normal, m.b.point, m.b.normal, m.width, archLift, safeZoom);
+    const arch = lifts.get(m);
+    const curve = connectorCurve(m.a.point, m.a.normal, m.b.point, m.b.normal, m.width, arch?.lift, zoom, arch);
     return { id: m.connector.id, d: curve.d, arrow: curve.arrow, start: m.a.point, end: m.b.point };
   });
 }
 
+export interface ConnectorPreview {
+  connector: Connector;
+  path: SVGPathElement;
+  arrow: SVGPathElement;
+}
+
 export function ConnectorsLayer({
   board,
+  preview,
   canvasRef,
   zoom,
   selectedId,
@@ -391,6 +431,7 @@ export function ConnectorsLayer({
   onRetargetStart,
 }: {
   board: BoardNode;
+  preview: ConnectorPreview | null;
   canvasRef: RefObject<HTMLDivElement | null>;
   zoom: number;
   selectedId: string | null;
@@ -404,9 +445,16 @@ export function ConnectorsLayer({
   const measure = useCallback(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const next = layoutConnectors(canvas, connectors, zoom);
+    // Reflow existing siblings together with the snapped preview.
+    const links = preview ? [...connectors.filter((c) => c.id !== preview.connector.id), preview.connector] : connectors;
+    const next = layoutConnectors(canvas, links, zoom);
+    if (preview) {
+      const draft = next.find((g) => g.id === preview.connector.id);
+      preview.path.setAttribute("d", draft?.d ?? "");
+      preview.arrow.setAttribute("d", draft?.arrow ?? "");
+    }
     setGeometry((prev) => (sameGeometry(prev, next) ? prev : next));
-  }, [canvasRef, connectors, zoom]);
+  }, [canvasRef, connectors, zoom, preview]);
 
   // Re-measure after every render of the canvas (cards added, columns collapsed, camera moved…).
   useLayoutEffect(() => {
@@ -425,6 +473,7 @@ export function ConnectorsLayer({
     };
     window.addEventListener("mila:layout", schedule);
     window.addEventListener("resize", schedule);
+    canvasRef.current?.addEventListener("scroll", schedule, true);
     const canvas = canvasRef.current;
     const observer = new ResizeObserver(schedule);
     if (canvas) {
@@ -435,6 +484,7 @@ export function ConnectorsLayer({
       if (raf) window.cancelAnimationFrame(raf);
       window.removeEventListener("mila:layout", schedule);
       window.removeEventListener("resize", schedule);
+      canvas?.removeEventListener("scroll", schedule, true);
       observer.disconnect();
     };
     // `board` is in the deps on purpose: whenever cards are added/removed the observed set is rebuilt.

@@ -1,0 +1,103 @@
+/* Border hit zones leave the midpoint connection controls on top. */
+.resize-frame {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  color: var(--accent);
+}
+.resize-handle {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  pointer-events: auto;
+  touch-action: none;
+  z-index: 9;
+}
+.resize-e, .resize-w { top: 7px; bottom: 7px; width: 9px; }
+.resize-n, .resize-s { left: 7px; right: 7px; height: 9px; }
+.resize-e { right: -4px; }
+.resize-w { left: -4px; }
+.resize-s { bottom: -4px; }
+.resize-n { top: -4px; }
+.resize-ne, .resize-nw, .resize-sw, .resize-se {
+  width: 16px;
+  height: 16px;
+  z-index: 10;
+}
+.resize-ne { top: -8px; right: -8px; }
+.resize-nw { top: -8px; left: -8px; }
+.resize-se { bottom: -8px; right: -8px; }
+.resize-sw { bottom: -8px; left: -8px; }
+.resize-handle:is(.resize-ne,.resize-nw,.resize-sw,.resize-se)::after {
+  content: "";
+  width: 7px;
+  height: 7px;
+  background: var(--bg);
+  border: 1.5px solid currentColor;
+  border-radius: 2px;
+  opacity: 0;
+}
+:is(.selected, .is-selected, [data-resizing]) > .resize-frame > .resize-handle::after,
+:is(.free-card, .column, .column-card-slot):hover > .resize-frame > .resize-se::after,
+.resize-handle:hover::after { opacity: 1; }
+:is(.free-card, .column-card-slot):hover > .card > .connect-handle { pointer-events: auto; opacity: 1; }
+body:is(.is-dragging-card, .is-connecting, .is-retargeting) .resize-handle,
+.space-pan .resize-handle { pointer-events: none; display: none; }
+body.resizing-item, body.resizing-item * { user-select: none !important; cursor: var(--resize-cursor) !important; }
+body.resizing-item .connect-handle { opacity: 0 !important; }
+
+.column-card-slot { flex: none; max-width: 100%; }
+.column[data-sized] .column-header { flex: none; }
+.column[data-sized] .column-cards {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  margin: -5px -10px;
+  padding: 7px 10px;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+}
+
+.card-content { display: contents; }
+[data-sized] > .card { height: 100%; min-height: 0; }
+[data-sized] > .card > .card-content {
+  display: block;
+  height: 100%;
+  min-width: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+[data-sized] > .card:not(.card-image,.card-link,.folder-card) > .card-content {
+  margin-inline: -6px;
+  padding-inline: 6px;
+}
+[data-sized] > .card-note .note-body { min-height: 100%; }
+[data-sized] > :is(.card-calendar, .card-image) > .card-content {
+  display: flex;
+  flex-direction: column;
+}
+[data-sized] > .card-calendar .cal-grid { flex: 1; grid-template-rows: 26px repeat(6, minmax(23px, 1fr)); margin-inline: 0; }
+[data-sized] > .card-calendar .cal-day { height: auto; }
+[data-sized] > .card-image .image-wrap { flex: 1; min-height: 30px; }
+[data-sized] > .card-image .image-wrap img { height: 100%; max-height: none; object-fit: contain; }
+[data-sized] > .card-image .image-caption { flex: none; }
+
+.free-folder > .card.folder-card { width: 100%; }
+.free-folder > .card.folder-card .folder-tile {
+  width: calc(100% - 2 * var(--tile-inset, 30px));
+  height: var(--tile-height, 92px);
+  transform: none;
+}
+.free-folder > .resize-frame {
+  inset: 0 var(--tile-inset) auto;
+  height: var(--tile-height);
+}
+.free-folder > .card.folder-card > .connect-handle.is-left,
+.free-folder > .card.folder-card > .connect-handle.is-right {
+  top: calc(var(--tile-height) / 2 - 12px);
+}
+.free-folder > .card.folder-card > .connect-handle.is-left { left: calc(var(--tile-inset) - 12px); }
+.free-folder > .card.folder-card > .connect-handle.is-right { right: calc(var(--tile-inset) - 12px); }
