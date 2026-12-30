@@ -1,0 +1,42 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "supernote-sync",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-30",
+  "compatibility_flags": ["nodejs_compat"],
+  // Serve the built SuperNote Vite PWA directly from the same Worker origin so iPhone PWA has zero CORS overhead.
+  "assets": {
+    "directory": "../dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  // Create a D1 database with: npx wrangler d1 create supernote-db --location=apac
+  // Then copy this file to wrangler.jsonc and fill in your database_id.
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "supernote-db",
+      "database_id": "REPLACE_WITH_D1_DATABASE_ID"
+    }
+  ],
+  // Optional: once R2 is enabled in Cloudflare Dashboard, uncomment below to store large assets in R2 (10 GB free).
+  // Without R2, assets are automatically stored as streaming 512 KB chunks in D1 (5 GB free, no credit card required).
+  // "r2_buckets": [
+  //   {
+  //     "binding": "ASSETS_BUCKET",
+  //     "bucket_name": "supernote-assets"
+  //   }
+  // ],
+  "observability": {
+    "enabled": true,
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1
+    },
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 0.05
+    }
+  }
+}

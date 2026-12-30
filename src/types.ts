@@ -324,13 +324,14 @@ export interface MilaBridge {
   workspace: {
     load: () => Promise<WorkspacePayload>;
     rename: (name: string) => Promise<{ index: WorkspaceIndex }>;
+    setBoardOrder?: (order: string[]) => Promise<{ index: WorkspaceIndex }>;
     choose: () => Promise<{ dir: string | null }>;
     reveal: () => Promise<boolean>;
   };
   boards: {
     create: (payload: { title?: string; color?: CardColor; root: BoardNode }) => Promise<{ index: WorkspaceIndex; doc: BoardDoc }>;
     load: (id: string) => Promise<BoardDoc>;
-    save: (payload: { id: string; doc: BoardDoc }) => Promise<{ index: WorkspaceIndex; updatedAt: number }>;
+    save: (payload: { id: string; doc: BoardDoc; preserveUpdatedAt?: boolean }) => Promise<{ index: WorkspaceIndex; updatedAt: number }>;
     delete: (id: string) => Promise<{ index: WorkspaceIndex }>;
   };
   assets: {
@@ -348,6 +349,8 @@ export interface MilaBridge {
     importFileData?: (bytes: Uint8Array, name: string) => Promise<PdfPickResult | null>;
     parseEpub?: (asset: string) => Promise<ParsedEpub | null>;
     readBinary: (asset: string) => Promise<Uint8Array | null>;
+    has?: (asset: string) => Promise<boolean>;
+    writeBinary?: (asset: string, bytes: Uint8Array) => Promise<boolean>;
     openExternal?: (asset: string) => Promise<boolean>;
   };
   files: {

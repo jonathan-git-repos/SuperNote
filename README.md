@@ -131,6 +131,17 @@ Board JSON stores cards, lines, PDF/EPUB annotations, calendar entries and the v
 
 **Back up the entire workspace** outside the application folder before reinstalling, moving or cleaning the project. Close SuperNote before copying or editing files externally. Autosave can overwrite outside changes. Keep unrelated folders out of board directories because cleanup may move them to the trash. The default workspace is excluded from Git and packaged builds. Keep custom workspaces outside the repository.
 
+## Cloud sync & iPhone PWA (Cloudflare)
+
+SuperNote supports optional self-hosted multi-device sync across **macOS**, **Windows**, and **iPhone / iPad PWA** using your own Cloudflare account:
+
+- **Single Worker deployment** (`cloudflare/`): serves the offline-ready iPhone PWA (`dist/`) and the `/api/sync/*` sync API from the same HTTPS origin.
+- **Private storage**: board documents and metadata live in your own **Cloudflare D1** database, with streaming 512 KB chunked asset storage in D1 by default (5 GB free, no credit card required) or optional **Cloudflare R2** (10 GB free).
+- **Entity-level conflict merge**: local camera positions stay device-private; concurrent edits to different cards, columns, PDF/EPUB annotations or calendar dates merge automatically by ID.
+- **iPhone PWA experience**: IndexedDB offline cache, lazy attachment loading, built-in browser EPUB parser, single-finger canvas panning, two-finger pinch zoom, and a bottom mobile toolbar.
+
+See [cloudflare/README.md](cloudflare/README.md) for deployment instructions, then configure your Worker URL and `SYNC_TOKEN` under **Settings → Cloud Sync (Cloudflare)**.
+
 ## Development
 
 SuperNote uses Electron, React, TypeScript and Zustand. Start with [components](src/components/), [workspace state](src/store/useWorkspace.ts), [path resolution](electron/workspace-path.cjs) and [storage](electron/storage.cjs).

@@ -100,6 +100,7 @@ export function Toolbar({ toolSnap }: { toolSnap: React.RefObject<ToolSnap | nul
     event.preventDefault();
     event.stopPropagation();
 
+    const isTouch = event.pointerType === "touch";
     const startX = event.clientX;
     const startY = event.clientY;
     let lastX = startX;
@@ -152,6 +153,18 @@ export function Toolbar({ toolSnap }: { toolSnap: React.RefObject<ToolSnap | nul
 
       const store = useWorkspace.getState();
       if (!moved) {
+        if (commit && isTouch) {
+          // On touch screens (iPhone / iPad PWA), tapping a toolbar tool places it at the center of the canvas.
+          const canvas = document.querySelector<HTMLElement>(".canvas");
+          if (canvas) {
+            const cam = selectCamera(store) ?? DEFAULT_CAMERA;
+            const cx = (canvas.clientWidth / 2 - cam.x) / cam.zoom;
+            const cy = (canvas.clientHeight / 2 - cam.y) / cam.zoom;
+            if (tool.id === "column") store.addColumnAt(cx, cy, true);
+            else void store.addFreeCardAt(tool.id as ToolCardType, cx, cy);
+          }
+          return;
+        }
         if (commit) store.showToast(HINT(tool.label));
         return;
       }

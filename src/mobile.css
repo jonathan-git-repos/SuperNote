@@ -1,0 +1,262 @@
+/* Cloud Sync controls & iPhone PWA responsive / touch adaptations */
+
+/* TitleBar Sync Pill */
+.sync-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle, rgba(128, 128, 128, 0.2));
+  background: transparent;
+  color: var(--ink-muted, inherit);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+  -webkit-app-region: no-drag;
+}
+
+.sync-pill:hover:not(:disabled) {
+  background: var(--hover-bg, rgba(128, 128, 128, 0.1));
+  color: var(--ink, inherit);
+}
+
+.sync-pill:disabled {
+  opacity: 0.72;
+  cursor: default;
+}
+
+.sync-pill.is-synced {
+  color: #15803d;
+  border-color: rgba(22, 163, 74, 0.28);
+}
+
+[data-theme="dark"] .sync-pill.is-synced {
+  color: #4ade80;
+  border-color: rgba(74, 222, 128, 0.28);
+}
+
+.sync-pill.is-error {
+  color: #dc2626;
+  border-color: rgba(220, 38, 38, 0.35);
+}
+
+[data-theme="dark"] .sync-pill.is-error {
+  color: #f87171;
+  border-color: rgba(248, 113, 113, 0.35);
+}
+
+.sync-pill.is-offline {
+  color: #b45309;
+  border-color: rgba(217, 119, 6, 0.32);
+}
+
+[data-theme="dark"] .sync-pill.is-offline {
+  color: #fbbf24;
+  border-color: rgba(251, 191, 36, 0.32);
+}
+
+/* Settings Dialog Cloud Sync section */
+.settings-dialog .settings-body {
+  max-height: 82vh;
+  overflow-y: auto;
+}
+
+.settings-sync-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.settings-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--ink-muted, #666);
+}
+
+.settings-field .text-input {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.settings-sync-meta {
+  font-size: 12px;
+  color: var(--ink-muted, #666);
+}
+
+.settings-sync-feedback {
+  font-size: 12px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  line-height: 1.4;
+}
+
+.settings-sync-feedback.is-ok {
+  background: rgba(22, 163, 74, 0.12);
+  color: #15803d;
+}
+
+[data-theme="dark"] .settings-sync-feedback.is-ok {
+  color: #4ade80;
+}
+
+.settings-sync-feedback.is-err {
+  background: rgba(220, 38, 38, 0.12);
+  color: #dc2626;
+}
+
+[data-theme="dark"] .settings-sync-feedback.is-err {
+  color: #f87171;
+}
+
+/* Web / iPhone PWA viewport & touch basics */
+html[data-platform="web"],
+html[data-platform="web"] body,
+html[data-platform="web"] #root,
+html[data-platform="web"] .app {
+  height: 100dvh;
+  overscroll-behavior: none;
+}
+
+html[data-platform="web"] .topbar.is-web {
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-left: max(12px, env(safe-area-inset-left, 0px));
+  padding-right: max(12px, env(safe-area-inset-right, 0px));
+  min-height: calc(46px + env(safe-area-inset-top, 0px));
+}
+
+.canvas {
+  touch-action: none;
+}
+
+/* iPhone & narrow mobile viewport layout */
+@media (max-width: 768px) {
+  .topbar {
+    gap: 6px;
+    padding-left: max(10px, env(safe-area-inset-left, 0px));
+    padding-right: max(10px, env(safe-area-inset-right, 0px));
+  }
+
+  .topbar .logo-word,
+  .topbar .breadcrumbs,
+  .topbar .save-state span:not(.save-dot),
+  .topbar .sync-pill-label,
+  .topbar .topbar-divider {
+    display: none;
+  }
+
+  .topbar-center {
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+
+  .topbar-title {
+    font-size: 14px;
+    max-width: 100%;
+  }
+
+  .sync-pill {
+    padding: 0 7px;
+  }
+
+  /* Move left rail toolbar into a sleek scrollable bottom dock above iPhone home indicator */
+  .board-view {
+    flex-direction: column;
+  }
+
+  .toolbar {
+    position: fixed;
+    left: max(10px, env(safe-area-inset-left, 0px));
+    right: max(10px, env(safe-area-inset-right, 0px));
+    bottom: max(10px, env(safe-area-inset-bottom, 0px));
+    top: auto;
+    width: auto !important;
+    height: auto !important;
+    min-width: 0 !important;
+    flex-direction: row !important;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 4px;
+    padding: 6px 8px !important;
+    border-radius: 16px;
+    border: 1px solid var(--border-subtle, rgba(128, 128, 128, 0.2));
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.16);
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    z-index: 45;
+  }
+
+  .toolbar::-webkit-scrollbar {
+    display: none;
+  }
+
+  .toolbar-section,
+  .toolbar-group,
+  .toolbar-bottom {
+    flex-direction: row !important;
+    align-items: center;
+    gap: 4px;
+    margin-top: 0 !important;
+    padding: 0 !important;
+    border-top: none !important;
+  }
+
+  .toolbar-divider,
+  .toolbar-sep {
+    width: 1px !important;
+    height: 22px !important;
+    margin: 0 4px !important;
+    flex-shrink: 0;
+  }
+
+  .tool-btn {
+    flex-shrink: 0;
+    min-width: 48px;
+    padding: 6px 6px !important;
+  }
+
+  .tool-label {
+    font-size: 10px !important;
+  }
+
+  .zoom-bar {
+    bottom: calc(74px + env(safe-area-inset-bottom, 0px)) !important;
+    right: max(10px, env(safe-area-inset-right, 0px)) !important;
+  }
+
+  /* Responsive modals on iPhone */
+  .dialog {
+    width: calc(100vw - 24px) !important;
+    max-width: 100% !important;
+    max-height: calc(100dvh - 32px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+    overflow-y: auto;
+  }
+
+  .settings-row {
+    flex-direction: column;
+    align-items: flex-start !important;
+    gap: 8px;
+  }
+
+  /* Stack PDF + Doc split reader vertically on narrow iPhone screens */
+  .reader-split-shell {
+    flex-direction: column !important;
+  }
+
+  .reader-split-pane.is-left {
+    flex: 0 0 52% !important;
+  }
+
+  .reader-split-divider {
+    width: 100% !important;
+    height: 8px !important;
+    cursor: row-resize !important;
+  }
+}

@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld("mila", {
   workspace: {
     load: () => ipcRenderer.invoke("workspace:load"),
     rename: (name) => ipcRenderer.invoke("workspace:rename", name),
+    setBoardOrder: (order) => ipcRenderer.invoke("workspace:setBoardOrder", order),
     choose: () => ipcRenderer.invoke("workspace:choose"),
     reveal: () => ipcRenderer.invoke("workspace:reveal"),
   },
@@ -29,6 +30,8 @@ contextBridge.exposeInMainWorld("mila", {
     importFileData: (bytes, name) => ipcRenderer.invoke("asset:importFileData", { bytes, name }),
     parseEpub: (asset) => ipcRenderer.invoke("asset:parseEpub", asset),
     readBinary: (asset) => ipcRenderer.invoke("asset:readBinary", asset),
+    has: (asset) => ipcRenderer.invoke("asset:has", asset),
+    writeBinary: (asset, bytes) => ipcRenderer.invoke("asset:writeBinary", { asset, bytes }),
     openExternal: (asset) => ipcRenderer.invoke("asset:openExternal", asset),
   },
   files: {

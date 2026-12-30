@@ -1,5 +1,16 @@
 import { tr, isChinese, applyLanguage, type Language } from "../lib/i18n";
 import { create } from "zustand";
+import {
+  getSyncConfig,
+  getSyncMetaSnapshot,
+  isSyncConfigured,
+  markBoardDeletedForSync,
+  markBoardDirtyForSync,
+  runCloudSync,
+  saveSyncConfig,
+  type SyncConfig,
+  type SyncStatusSnapshot,
+} from "../lib/sync";
 import type {
   BoardDoc,
   BoardNode,
@@ -109,6 +120,10 @@ interface StoreState {
   canvasBackground: "solid" | "dots";
   setCanvasBackground: (value: "solid" | "dots") => void;
   saveStatus: SaveStatus;
+  syncConfig: SyncConfig;
+  syncStatus: SyncStatusSnapshot;
+  updateSyncConfig: (patch: Partial<SyncConfig>) => void;
+  syncNow: (silent?: boolean) => Promise<boolean>;
   editBase: BoardNode | null;
   focusRequest: FocusRequest | null;
   toast: ToastState | null;
@@ -284,16 +299,30 @@ function bridge(): MilaBridge {
 }
 
 let saveTimer: number | null = null;
+let syncTimer: number | null = null;
 let toastTimer: number | null = null;
 let changeVersion = 0;
+let contentVersion = 0;
+let syncedContentVersion = 0;
 let savedVersion = 0;
 let focusNonce = 0;
 let pdfJumpNonce = 0;
 let docInsertNonce = 0;
 let inFlightSave: Promise<void> | null = null;
+let inFlightSync: Promise<boolean> | null = null;
 let needsAnotherSave = false;
 
-function scheduleSave(): void {
+function scheduleSync(): void {
+  if (!isSyncConfigured()) return;
+  if (syncTimer !== null) window.clearTimeout(syncTimer);
+  syncTimer = window.setTimeout(() => {
+    syncTimer = null;
+    void useWorkspace.getState().syncNow(true);
+  }, 2400);
+}
+
+function scheduleSave(contentChanged = true): void {
+  if (contentChanged) contentVersion += 1;
   if (saveTimer !== null) window.clearTimeout(saveTimer);
   saveTimer = window.setTimeout(() => {
     saveTimer = null;
@@ -314,10 +343,20 @@ async function flushSaveQueue(): Promise<void> {
     const state = useWorkspace.getState();
     if (!state.doc) return;
     const version = changeVersion;
+    const savedContentVer = contentVersion;
     const snapshot = structuredClone(state.doc);
     try {
       const res = await bridge().boards.save({ id: snapshot.id, doc: snapshot });
       useWorkspace.setState({ index: res.index });
+      if (savedContentVer > syncedContentVersion) {
+        syncedContentVersion = savedContentVer;
+        markBoardDirtyForSync(snapshot.id);
+        const meta = getSyncMetaSnapshot();
+        useWorkspace.setState((s) => ({
+          syncStatus: { ...s.syncStatus, pendingCount: meta.pendingCount },
+        }));
+        scheduleSync();
+      }
       if (version === changeVersion) {
         savedVersion = version;
         useWorkspace.setState({ saveStatus: "saved" });
@@ -475,6 +514,133 @@ export const useWorkspace = create<StoreState>((set, get) => ({
     catch { get().showToast(tr("Background changed but the preference could not be saved", "当前已切换背景，无法保存偏好设置")); }
   },
   saveStatus: "saved",
+  syncConfig: getSyncConfig(),
+  syncStatus: (() => {
+    const cfg = getSyncConfig();
+    const meta = getSyncMetaSnapshot();
+    return {
+      state: isSyncConfigured(cfg) ? "idle" : "disabled",
+      lastSyncAt: meta.lastSyncAt,
+      lastError: null,
+      pendingCount: meta.pendingCount,
+    } as SyncStatusSnapshot;
+  })(),
+  updateSyncConfig: (patch) => {
+    const next = saveSyncConfig(patch);
+    const meta = getSyncMetaSnapshot();
+    set((s) => ({
+      syncConfig: next,
+      syncStatus: {
+        ...s.syncStatus,
+        state: isSyncConfigured(next) ? (s.syncStatus.state === "disabled" ? "idle" : s.syncStatus.state) : "disabled",
+        lastError: isSyncConfigured(next) ? s.syncStatus.lastError : null,
+        pendingCount: meta.pendingCount,
+      },
+    }));
+  },
+  syncNow: async (silent = false) => {
+    const cfg = getSyncConfig();
+    if (!isSyncConfigured(cfg)) {
+      set((s) => ({ syncStatus: { ...s.syncStatus, state: "disabled", lastError: null } }));
+      return false;
+    }
+    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+      set((s) => ({ syncStatus: { ...s.syncStatus, state: "offline" } }));
+      if (!silent) get().showToast(tr("Offline — changes will sync when back online", "当前离线，联网后将自动同步"));
+      return false;
+    }
+    if (inFlightSync) return inFlightSync;
+    inFlightSync = (async () => {
+      try {
+        await get().flushSave();
+        set((s) => ({ syncStatus: { ...s.syncStatus, state: "syncing", lastError: null } }));
+        const api = bridge();
+        const result = await runCloudSync(api);
+        const stateNow = get();
+        const nextIndex = result.index ?? stateNow.index;
+        const currentDocId = stateNow.doc?.id ?? null;
+
+        if (nextIndex) {
+          if (currentDocId && result.deletedBoardIds.includes(currentDocId)) {
+            const fallbackId = nextIndex.recent[0] ?? nextIndex.boardOrder[0];
+            if (fallbackId) {
+              const reloaded = normalizeBoardDoc(await api.boards.load(fallbackId));
+              set({
+                index: nextIndex,
+                doc: reloaded,
+                pathIds: [reloaded.root.id],
+                openDocId: null,
+                openPdfId: null,
+              });
+            } else {
+              set({ index: nextIndex });
+            }
+          } else if (currentDocId && result.pulledBoardIds.includes(currentDocId)) {
+            // Reload the currently open board if remote edits were pulled or merged.
+            const reloaded = normalizeBoardDoc(await api.boards.load(currentDocId));
+            const chain = resolveChain(reloaded.root, stateNow.pathIds);
+            set({
+              index: nextIndex,
+              doc: reloaded,
+              pathIds: chain.length > 0 ? chain.map((b) => b.id) : [reloaded.root.id],
+            });
+          } else if (result.pulledBoardIds.length > 0 && currentDocId && !nextIndex.summaries[currentDocId]) {
+            // Blank placeholder board was replaced by synced remote boards.
+            const targetId = result.pulledBoardIds[0] ?? nextIndex.boardOrder[0];
+            if (targetId) {
+              const reloaded = normalizeBoardDoc(await api.boards.load(targetId));
+              set({
+                index: nextIndex,
+                doc: reloaded,
+                pathIds: [reloaded.root.id],
+                openDocId: null,
+                openPdfId: null,
+              });
+            }
+          } else if (result.indexUpdated) {
+            set({ index: nextIndex });
+          }
+        }
+
+        const meta = getSyncMetaSnapshot();
+        set({
+          syncStatus: {
+            state: "synced",
+            lastSyncAt: meta.lastSyncAt,
+            lastError: null,
+            pendingCount: meta.pendingCount,
+          },
+        });
+        if (!silent) {
+          const pulled = result.pulledBoardIds.length;
+          const pushed = result.pushedBoardIds.length;
+          get().showToast(
+            pulled || pushed
+              ? (isChinese() ? `同步完成（拉取 ${pulled} · 上传 ${pushed}）` : `Synced (pulled ${pulled}, pushed ${pushed})`)
+              : tr("Already up to date", "已是最新状态"),
+          );
+        }
+        return true;
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : String(error);
+        console.error("[SuperNote] Cloud sync failed", error);
+        const meta = getSyncMetaSnapshot();
+        set({
+          syncStatus: {
+            state: typeof navigator !== "undefined" && navigator.onLine === false ? "offline" : "error",
+            lastSyncAt: meta.lastSyncAt,
+            lastError: msg,
+            pendingCount: meta.pendingCount,
+          },
+        });
+        if (!silent) get().showToast(isChinese() ? `同步失败：${msg}` : `Sync failed: ${msg}`);
+        return false;
+      } finally {
+        inFlightSync = null;
+      }
+    })();
+    return inFlightSync;
+  },
   editBase: null,
   focusRequest: null,
   toast: null,
@@ -537,6 +703,9 @@ export const useWorkspace = create<StoreState>((set, get) => ({
         pdfJumpTarget: null,
         pendingDocInsert: null,
       });
+      if (isSyncConfigured()) {
+        void get().syncNow(true);
+      }
     } catch (error) {
       console.error(tr("[SuperNote] Startup failed", "[Mila] 初始化失败"), error);
       set({ ready: true, bootError: error instanceof Error ? error.message : String(error) });
@@ -611,6 +780,9 @@ export const useWorkspace = create<StoreState>((set, get) => ({
         pdfJumpTarget: null,
         pendingDocInsert: null,
       });
+      if (isSyncConfigured()) {
+        void get().syncNow(true);
+      }
     } catch (error) {
       console.error(tr("[SuperNote] Open failed", "[Mila] 打开画板失败"), error);
       get().showToast(tr("Could not open the board. The file may be damaged.", "打开画板失败，文件可能已损坏"));
@@ -657,6 +829,8 @@ export const useWorkspace = create<StoreState>((set, get) => ({
   deleteBoard: async (id) => {
     try {
       const res = await bridge().boards.delete(id);
+      markBoardDeletedForSync(id);
+      scheduleSync();
       const state = get();
       if (state.doc?.id === id) {
         set({
@@ -992,7 +1166,7 @@ export const useWorkspace = create<StoreState>((set, get) => ({
     const doc: BoardDoc = { ...state.doc, root: nextRoot, updatedAt: Date.now() };
     changeVersion += 1;
     set({ doc, saveStatus: "saving" });
-    scheduleSave();
+    scheduleSave(true);
   },
 
   choosePdfForCard: async (cardId, _columnId) => {
@@ -2066,7 +2240,7 @@ export const useWorkspace = create<StoreState>((set, get) => ({
     }
     changeVersion += 1;
     set({ doc, saveStatus: "saving" });
-    scheduleSave();
+    scheduleSave(false);
   },
 
   undo: () => {

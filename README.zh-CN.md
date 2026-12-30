@@ -134,6 +134,17 @@ workspace/
 
 重新安装、移动或清理工程前，请把**整个工作区**备份到程序目录之外。复制工作区或从外部修改文件前，请先关闭 SuperNote，避免自动保存覆盖外部修改。请把无关文件夹放在画板目录之外，以免清理时被移入回收站。默认工作区不会被 Git 跟踪或打包，自定义工作区建议放在仓库之外。
 
+## 云端多设备同步与 iPhone PWA（Cloudflare）
+
+SuperNote 支持通过你自己的 Cloudflare 账号实现 **macOS、Windows 与 iPhone / iPad PWA** 之间的自托管多设备同步：
+
+- **单一 Worker 一体化部署**（`cloudflare/`）：同一 HTTPS 域名同时托管离线可用的 iPhone PWA 前端与 `/api/sync/*` 同步接口，免去跨域配置。
+- **数据完全私有**：画板与笔记元数据存放在你个人账号的 **Cloudflare D1** 数据库中；图片、PDF、EPUB 附件默认采用免绑卡的 D1 512 KB 流式分片存储（免费 5 GB），也可随时按需切换至 **Cloudflare R2**（免费 10 GB）。
+- **卡片级冲突合并**：画布缩放/平移视角仅保存在各设备本地，双端同时编辑同一画板的不同卡片、分组、PDF/EPUB 批注或日历日期时自动按 ID 合并。
+- **iPhone PWA 体验**：基于 IndexedDB 离线缓存、附件按需懒加载、浏览器原生 EPUB 解析、单指拖动画布、双指捏合缩放以及移动端底部工具栏。
+
+部署步骤见 [cloudflare/README.md](cloudflare/README.md)，部署后在桌面端与 iPhone 端的 **设置 → 云端多设备同步（Cloudflare）** 中填入 Worker 地址和 `SYNC_TOKEN` 即可开启双向同步。
+
 ## 开发与打包命令
 
 项目使用 Electron、React、TypeScript 和 Zustand。可从[界面组件](src/components/)、[工作区状态](src/store/useWorkspace.ts)、[路径解析](electron/workspace-path.cjs)和[文件存储](electron/storage.cjs)开始阅读。

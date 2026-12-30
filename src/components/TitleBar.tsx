@@ -3,6 +3,8 @@ import { useEffect, useState } from "react";
 import {
   ChevronRight,
   CircleAlert,
+  Cloud,
+  CloudOff,
   Home,
   Moon,
   Redo2,
@@ -65,12 +67,14 @@ export function TitleBar() {
   const index = useWorkspace((s) => s.index);
   const pathIds = useWorkspace((s) => s.pathIds);
   const saveStatus = useWorkspace((s) => s.saveStatus);
+  const syncStatus = useWorkspace((s) => s.syncStatus);
   const theme = useWorkspace((s) => s.theme);
   const canUndo = useWorkspace((s) => s.history.past.length > 0);
   const canRedo = useWorkspace((s) => s.history.future.length > 0);
   const current = useWorkspace(selectCurrentBoard);
   const [maximized, setMaximized] = useState(false);
   const isMac = window.mila?.platform === "darwin";
+  const isWeb = window.mila?.platform === "web";
 
   useEffect(() => {
     const api = window.mila?.window;
@@ -97,8 +101,8 @@ export function TitleBar() {
   };
 
   return (
-    <header className={`topbar${isMac ? " is-mac" : ""}`} onDoubleClick={(event) => {
-      if ((event.target as HTMLElement).closest("button, input, [contenteditable], .dialog-overlay")) return;
+    <header className={`topbar${isMac ? " is-mac" : ""}${isWeb ? " is-web" : ""}`} onDoubleClick={(event) => {
+      if (isWeb || (event.target as HTMLElement).closest("button, input, [contenteditable], .dialog-overlay")) return;
       void window.mila?.window.toggleMaximize();
     }}>
       <div className="topbar-left">
@@ -172,6 +176,42 @@ export function TitleBar() {
               {saveStatus === "error" && <CircleAlert size={13} />}
               <span>{saveStatus === "saved" ? tr("Saved", "已保存") : saveStatus === "saving" ? tr("Saving", "保存中") : tr("Save failed", "保存失败")}</span>
             </span>
+            {syncStatus.state !== "disabled" && (
+              <button
+                type="button"
+                className={`sync-pill is-${syncStatus.state}`}
+                title={
+                  syncStatus.state === "syncing"
+                    ? tr("Syncing with Cloudflare…", "正在与云端同步…")
+                    : syncStatus.state === "error"
+                      ? `${tr("Sync failed — click to retry", "同步失败，点击重试")}${syncStatus.lastError ? `: ${syncStatus.lastError}` : ""}`
+                      : syncStatus.state === "offline"
+                        ? tr("Offline — changes queued", "离线中，修改已暂存")
+                        : tr("Click to sync now", "点击立即云端同步")
+                }
+                disabled={syncStatus.state === "syncing"}
+                onClick={() => void st().syncNow(false)}
+              >
+                {syncStatus.state === "syncing" ? (
+                  <RefreshCw size={12} className="spin" />
+                ) : syncStatus.state === "offline" ? (
+                  <CloudOff size={13} />
+                ) : syncStatus.state === "error" ? (
+                  <CircleAlert size={13} />
+                ) : (
+                  <Cloud size={13} />
+                )}
+                <span className="sync-pill-label">
+                  {syncStatus.state === "syncing"
+                    ? tr("Syncing", "同步中")
+                    : syncStatus.state === "offline"
+                      ? tr("Offline", "离线")
+                      : syncStatus.state === "error"
+                        ? tr("Retry sync", "同步异常")
+                        : tr("Sync", "云同步")}
+                </span>
+              </button>
+            )}
             <span className="topbar-divider" />
             <button
               type="button"
@@ -205,7 +245,7 @@ export function TitleBar() {
         >
           {theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
         </button>
-        {!isMac && (
+        {!isMac && !isWeb && (
           <>
             <span className="topbar-divider" />
             <div className="window-controls">

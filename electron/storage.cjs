@@ -773,6 +773,7 @@ function createStorage(workspaceDir, tr = (en) => en) {
     const dirPath = path.join(root, dirName);
     ensureDir(dirPath);
     const previousDoc = readJson(path.join(dirPath, "board.json"), null);
+    const updatedAt = payload.preserveUpdatedAt && typeof doc.updatedAt === "number" && doc.updatedAt > 0 ? doc.updatedAt : now;
     const topMeta = {
       version: 1,
       id,
@@ -781,15 +782,17 @@ function createStorage(workspaceDir, tr = (en) => en) {
       views: doc.views || {},
       ...(doc.view !== undefined ? { view: doc.view } : {}),
       createdAt: (previousDoc && previousDoc.createdAt) || doc.createdAt || (previous && previous.createdAt) || now,
-      updatedAt: now,
+      updatedAt,
     };
     writeBoardTree(dirPath, doc.root, { topMeta, previousDoc });
     const index = scan(readIndexFile());
     index.summaries[id] = summarizeDoc({ ...topMeta, root: doc.root }, id, `${dirName}/board.json`);
     if (!index.boardOrder.includes(id)) index.boardOrder.unshift(id);
-    index.recent = [id, ...index.recent.filter((x) => x !== id)].slice(0, 12);
+    if (!payload.preserveUpdatedAt) {
+      index.recent = [id, ...index.recent.filter((x) => x !== id)].slice(0, 12);
+    }
     writeIndex(index);
-    return { index, updatedAt: now };
+    return { index, updatedAt };
   }
 
   function deleteBoard(id) {
@@ -809,6 +812,24 @@ function createStorage(workspaceDir, tr = (en) => en) {
     return { index };
   }
 
+  function setBoardOrder(order) {
+    ensure();
+    const index = scan(readIndexFile());
+    if (Array.isArray(order)) {
+      const existing = new Set(index.boardOrder);
+      const next = [];
+      for (const id of order) {
+        if (typeof id === "string" && existing.has(id) && !next.includes(id)) next.push(id);
+      }
+      for (const id of index.boardOrder) {
+        if (!next.includes(id)) next.push(id);
+      }
+      index.boardOrder = next;
+      writeIndex(index);
+    }
+    return { index };
+  }
+
   return {
     workspaceDir: root,
     assetsDir,
@@ -816,6 +837,7 @@ function createStorage(workspaceDir, tr = (en) => en) {
     ensure,
     loadWorkspace,
     renameWorkspace,
+    setBoardOrder,
     createBoard,
     loadBoard,
     saveBoard,

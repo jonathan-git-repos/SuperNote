@@ -1,7 +1,8 @@
 import { tr, isChinese } from "../lib/i18n";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Check, Folder as FolderIcon, FolderOpen, FolderSync, ImagePlus, Minus, Moon, Plus, Sun, Trash2, X } from "lucide-react";
+import { Check, Cloud, Folder as FolderIcon, FolderOpen, FolderSync, ImagePlus, Minus, Moon, Plus, RefreshCw, Sun, Trash2, X } from "lucide-react";
+import { testSyncConnection } from "../lib/sync";
 import {
   CONNECTOR_STYLE_OPTIONS,
   CONNECTOR_WIDTH_OPTIONS,
@@ -535,8 +536,16 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
   const language = useWorkspace((s) => s.language);
   const theme = useWorkspace((s) => s.theme);
   const background = useWorkspace((s) => s.canvasBackground);
+  const syncConfig = useWorkspace((s) => s.syncConfig);
+  const syncStatus = useWorkspace((s) => s.syncStatus);
+  const isWeb = window.mila?.platform === "web";
   const [choosingDir, setChoosingDir] = useState(false);
   const [zoomFactor, setZoomFactor] = useState<number>(1);
+  const [syncUrl, setSyncUrl] = useState<string>(syncConfig.serverUrl);
+  const [syncToken, setSyncToken] = useState<string>(syncConfig.token);
+  const [syncEnabled, setSyncEnabled] = useState<boolean>(syncConfig.enabled);
+  const [testingSync, setTestingSync] = useState(false);
+  const [syncFeedback, setSyncFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
   useEffect(() => {
     let mounted = true;
@@ -579,6 +588,47 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
 
   const zoomPct = Math.round(zoomFactor * 100);
 
+  const commitSyncSettings = (nextEnabled = syncEnabled): void => {
+    useWorkspace.getState().updateSyncConfig({
+      enabled: nextEnabled,
+      serverUrl: syncUrl,
+      token: syncToken,
+    });
+  };
+
+  const handleTestConnection = async (): Promise<void> => {
+    if (testingSync) return;
+    setTestingSync(true);
+    setSyncFeedback(null);
+    commitSyncSettings(syncEnabled);
+    try {
+      const res = await testSyncConnection({ serverUrl: syncUrl, token: syncToken });
+      if (res.ok) {
+        setSyncFeedback({ ok: true, text: tr("Connected to Cloudflare Sync Worker.", "已成功连接到 Cloudflare 同步服务。") });
+      } else {
+        setSyncFeedback({ ok: false, text: res.error || tr("Connection failed", "连接失败") });
+      }
+    } finally {
+      setTestingSync(false);
+    }
+  };
+
+  const handleSyncNow = async (): Promise<void> => {
+    setSyncEnabled(true);
+    useWorkspace.getState().updateSyncConfig({ enabled: true, serverUrl: syncUrl, token: syncToken });
+    const ok = await useWorkspace.getState().syncNow(false);
+    if (ok) {
+      setSyncFeedback({ ok: true, text: tr("Workspace synced successfully.", "工作区已同步完成。") });
+    } else {
+      const err = useWorkspace.getState().syncStatus.lastError;
+      if (err) setSyncFeedback({ ok: false, text: err });
+    }
+  };
+
+  const lastSyncLabel = syncStatus.lastSyncAt
+    ? new Date(syncStatus.lastSyncAt).toLocaleString()
+    : tr("Never synced", "尚未同步");
+
   return (
     <DialogShell onClose={onClose} className="settings-dialog" width={540}>
       <div className="settings-body">
@@ -601,33 +651,136 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
         </section>
 
         <section className="settings-section">
-          <div className="settings-label">{tr("Workspace folder", "本地存储路径")}</div>
-          <p className="settings-desc">
-            {tr("Boards, sub-boards, Markdown files and images are saved here.", "所有画板、子文件夹、Markdown 笔记（.md）与图片附件均保存在这个本地目录中。")}
-          </p>
-          <div className="settings-path-box" title={info?.workspaceDir ?? ""}>
-            <code>{info?.workspaceDir ?? tr("Loading…", "正在读取…")}</code>
+          <div className="settings-row">
+            <div className="settings-row-info">
+              <div className="settings-label">
+                <Cloud size={14} style={{ display: "inline", verticalAlign: "-2px", marginRight: 6 }} />
+                {tr("Cloud Sync (Cloudflare)", "云端多设备同步（Cloudflare）")}
+              </div>
+              <div className="settings-desc">
+                {tr(
+                  "Sync boards, Markdown notes, images, PDFs & EPUBs across Mac, Windows and iPhone PWA.",
+                  "通过你自己的 Cloudflare Workers + D1 + R2 在 Mac、Windows 与 iPhone PWA 间同步画板、笔记与附件。",
+                )}
+              </div>
+            </div>
+            <div className="settings-segmented" role="group" aria-label={tr("Cloud sync toggle", "云端同步开关")}>
+              <button
+                type="button"
+                className={`settings-seg-btn${!syncEnabled ? " is-active" : ""}`}
+                onClick={() => {
+                  setSyncEnabled(false);
+                  commitSyncSettings(false);
+                }}
+              >
+                {tr("Off", "关闭")}
+              </button>
+              <button
+                type="button"
+                className={`settings-seg-btn${syncEnabled ? " is-active" : ""}`}
+                onClick={() => {
+                  setSyncEnabled(true);
+                  commitSyncSettings(true);
+                }}
+              >
+                {tr("On", "开启")}
+              </button>
+            </div>
           </div>
-          <div className="settings-path-actions">
-            <button
-              type="button"
-              className="btn"
-              onClick={() => void window.mila?.workspace.reveal()}
-            >
-              <FolderOpen size={14} />
-              <span>{tr("Open folder", "打开文件夹")}</span>
-            </button>
-            <button
-              type="button"
-              className="btn primary"
-              disabled={choosingDir}
-              onClick={() => void chooseStorageDir()}
-            >
-              <FolderSync size={14} />
-              <span>{choosingDir ? tr("Switching…", "正在切换…") : tr("Change folder…", "更改存储路径…")}</span>
-            </button>
+
+          <div className="settings-sync-fields">
+            <label className="settings-field">
+              <span>{tr("Worker URL", "同步服务地址 (Worker URL)")}</span>
+              <input
+                type="url"
+                className="text-input"
+                value={syncUrl}
+                placeholder="https://supernote-sync.your-name.workers.dev"
+                onChange={(e) => setSyncUrl(e.target.value)}
+                onBlur={() => commitSyncSettings(syncEnabled)}
+              />
+            </label>
+            <label className="settings-field">
+              <span>{tr("Sync Token", "同步密钥 (SYNC_TOKEN)")}</span>
+              <input
+                type="password"
+                className="text-input"
+                value={syncToken}
+                placeholder={tr("Paste your SYNC_TOKEN secret…", "输入部署时设置的 SYNC_TOKEN…")}
+                onChange={(e) => setSyncToken(e.target.value)}
+                onBlur={() => commitSyncSettings(syncEnabled)}
+              />
+            </label>
+            <div className="settings-sync-meta">
+              <span>{tr("Last sync:", "上次同步：")} {lastSyncLabel}</span>
+            </div>
+            {syncFeedback && (
+              <div className={`settings-sync-feedback ${syncFeedback.ok ? "is-ok" : "is-err"}`}>
+                {syncFeedback.text}
+              </div>
+            )}
+            <div className="settings-path-actions">
+              <button
+                type="button"
+                className="btn"
+                disabled={testingSync}
+                onClick={() => void handleTestConnection()}
+              >
+                <span>{testingSync ? tr("Testing…", "测试中…") : tr("Test connection", "测试连接")}</span>
+              </button>
+              <button
+                type="button"
+                className="btn primary"
+                disabled={syncStatus.state === "syncing"}
+                onClick={() => void handleSyncNow()}
+              >
+                <RefreshCw size={14} className={syncStatus.state === "syncing" ? "spin" : ""} />
+                <span>{syncStatus.state === "syncing" ? tr("Syncing…", "正在同步…") : tr("Save & sync now", "保存并立即同步")}</span>
+              </button>
+            </div>
           </div>
         </section>
+
+        {!isWeb ? (
+          <section className="settings-section">
+            <div className="settings-label">{tr("Workspace folder", "本地存储路径")}</div>
+            <p className="settings-desc">
+              {tr("Boards, sub-boards, Markdown files and images are saved here.", "所有画板、子文件夹、Markdown 笔记（.md）与图片附件均保存在这个本地目录中。")}
+            </p>
+            <div className="settings-path-box" title={info?.workspaceDir ?? ""}>
+              <code>{info?.workspaceDir ?? tr("Loading…", "正在读取…")}</code>
+            </div>
+            <div className="settings-path-actions">
+              <button
+                type="button"
+                className="btn"
+                onClick={() => void window.mila?.workspace.reveal()}
+              >
+                <FolderOpen size={14} />
+                <span>{tr("Open folder", "打开文件夹")}</span>
+              </button>
+              <button
+                type="button"
+                className="btn primary"
+                disabled={choosingDir}
+                onClick={() => void chooseStorageDir()}
+              >
+                <FolderSync size={14} />
+                <span>{choosingDir ? tr("Switching…", "正在切换…") : tr("Change folder…", "更改存储路径…")}</span>
+              </button>
+            </div>
+          </section>
+        ) : (
+          <section className="settings-section">
+            <div className="settings-label">{tr("iPhone / PWA Offline Storage", "iPhone / PWA 离线存储")}</div>
+            <p className="settings-desc">
+              {tr(
+                "Notes and viewed files are cached locally in IndexedDB. On iPhone Safari, tap Share → Add to Home Screen for a full-screen app experience.",
+                "笔记和已查看的附件缓存在本机 IndexedDB 中。在 iPhone Safari 点击「分享 → 添加到主屏幕」即可像原生 App 一样全屏使用。",
+              )}
+            </p>
+          </section>
+        )}
 
         <section className="settings-section">
           <div className="settings-row">

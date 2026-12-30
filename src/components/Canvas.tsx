@@ -785,6 +785,72 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
     return () => canvas.removeEventListener("wheel", onWheel);
   }, []);
 
+  /* Touch two-finger pinch-to-zoom & pan for iPhone / iPad PWA. */
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    let pinch: {
+      dist: number;
+      midX: number;
+      midY: number;
+      cam: Camera;
+    } | null = null;
+
+    const measureTouches = (touches: TouchList) => {
+      const t0 = touches[0];
+      const t1 = touches[1];
+      return {
+        dist: Math.max(1, Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY)),
+        midX: (t0.clientX + t1.clientX) / 2,
+        midY: (t0.clientY + t1.clientY) / 2,
+      };
+    };
+
+    const onTouchStart = (event: TouchEvent): void => {
+      if (event.touches.length === 2) {
+        const m = measureTouches(event.touches);
+        const camNow = selectCamera(useWorkspace.getState()) ?? DEFAULT_CAMERA;
+        pinch = { ...m, cam: { ...camNow } };
+        event.preventDefault();
+      }
+    };
+
+    const onTouchMove = (event: TouchEvent): void => {
+      if (event.touches.length !== 2 || !pinch) return;
+      event.preventDefault();
+      const rect = canvas.getBoundingClientRect();
+      const m = measureTouches(event.touches);
+      const scale = m.dist / pinch.dist;
+      const nextZoom = clamp(pinch.cam.zoom * scale, 0.2, 2.5);
+      const startPx = pinch.midX - rect.left;
+      const startPy = pinch.midY - rect.top;
+      const curPx = m.midX - rect.left;
+      const curPy = m.midY - rect.top;
+      const wx = (startPx - pinch.cam.x) / pinch.cam.zoom;
+      const wy = (startPy - pinch.cam.y) / pinch.cam.zoom;
+      useWorkspace.getState().setCamera({
+        x: curPx - wx * nextZoom,
+        y: curPy - wy * nextZoom,
+        zoom: nextZoom,
+      });
+    };
+
+    const onTouchEnd = (event: TouchEvent): void => {
+      if (event.touches.length < 2) pinch = null;
+    };
+
+    canvas.addEventListener("touchstart", onTouchStart, { passive: false });
+    canvas.addEventListener("touchmove", onTouchMove, { passive: false });
+    canvas.addEventListener("touchend", onTouchEnd);
+    canvas.addEventListener("touchcancel", onTouchEnd);
+    return () => {
+      canvas.removeEventListener("touchstart", onTouchStart);
+      canvas.removeEventListener("touchmove", onTouchMove);
+      canvas.removeEventListener("touchend", onTouchEnd);
+      canvas.removeEventListener("touchcancel", onTouchEnd);
+    };
+  }, []);
+
   /* Space held: pan cursor + allow dragging from anywhere. */
   useEffect(() => {
     const isEditable = (target: EventTarget | null): boolean => {
@@ -1547,10 +1613,10 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
       if (!target.closest("input, textarea, [contenteditable='true']")) startPan(event);
       return;
     }
-    // Middle mouse, Space + left drag, or explicit Hand/Pan mode + blank drag => pan canvas.
+    // Middle mouse, Space + left drag, explicit Hand/Pan mode, or single-finger touch on blank canvas => pan canvas.
     if (
       event.button === 1 ||
-      (event.button === 0 && (spaceHeld || (useWorkspace.getState().panMode && isBlankTarget(target))))
+      (event.button === 0 && (spaceHeld || ((useWorkspace.getState().panMode || event.pointerType === "touch") && isBlankTarget(target))))
     ) {
       startPan(event);
       return;

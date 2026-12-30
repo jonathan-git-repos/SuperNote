@@ -269,6 +269,40 @@ function readAssetBinary(assetName) {
   return fs.readFileSync(file);
 }
 
+const SAFE_SYNC_ASSET_RE = /^[a-zA-Z0-9_-]{3,120}\.[a-zA-Z0-9]{1,8}$/;
+
+function hasAsset(assetName) {
+  const safe = path.basename(String(assetName || ""));
+  if (!SAFE_SYNC_ASSET_RE.test(safe)) return false;
+  return fs.existsSync(path.join(assetsDir, safe));
+}
+
+function writeAssetBinary(assetName, bytes) {
+  const safe = path.basename(String(assetName || ""));
+  if (!SAFE_SYNC_ASSET_RE.test(safe) || !bytes) return false;
+  let buf;
+  try {
+    buf = Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes);
+  } catch {
+    return false;
+  }
+  if (!buf || buf.length <= 0 || buf.length > MAX_PDF_BYTES) return false;
+  fs.mkdirSync(assetsDir, { recursive: true });
+  const target = path.join(assetsDir, safe);
+  const tmp = `${target}.${process.pid}.${Date.now()}.tmp`;
+  fs.writeFileSync(tmp, buf);
+  try {
+    fs.renameSync(tmp, target);
+  } catch {
+    try {
+      fs.copyFileSync(tmp, target);
+    } finally {
+      try { fs.unlinkSync(tmp); } catch { /* ignore */ }
+    }
+  }
+  return true;
+}
+
 async function openAssetExternal(assetName) {
   const safe = path.basename(String(assetName || ""));
   const file = path.join(assetsDir, safe);
@@ -600,6 +634,7 @@ function createWindow() {
 
 ipcMain.handle("workspace:load", () => storage.loadWorkspace());
 ipcMain.handle("workspace:rename", (_e, name) => storage.renameWorkspace(name));
+ipcMain.handle("workspace:setBoardOrder", (_e, order) => storage.setBoardOrder(order));
 ipcMain.handle("workspace:choose", () => chooseWorkspace());
 ipcMain.handle("workspace:reveal", async () => {
   ensureWorkspace();
@@ -622,6 +657,8 @@ ipcMain.handle("asset:importFile", (_e, filePath) => importDocumentFile(filePath
 ipcMain.handle("asset:importFileData", (_e, payload) => importDocumentFileData(payload && payload.bytes, payload && payload.name));
 ipcMain.handle("asset:parseEpub", (_e, asset) => parseEpubAsset(asset));
 ipcMain.handle("asset:readBinary", (_e, asset) => readAssetBinary(asset));
+ipcMain.handle("asset:has", (_e, asset) => hasAsset(asset));
+ipcMain.handle("asset:writeBinary", (_e, payload) => writeAssetBinary(payload && payload.asset, payload && payload.bytes));
 ipcMain.handle("asset:openExternal", (_e, asset) => openAssetExternal(asset));
 ipcMain.handle("shell:openExternal", async (_e, url) => {
   if (typeof url === "string" && /^(https?:|mailto:)/i.test(url)) await shell.openExternal(url);

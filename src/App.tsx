@@ -50,10 +50,24 @@ export default function App() {
       useWorkspace.getState().showToast(pct === 100 ? tr("Interface zoom reset to 100%", "界面缩放已恢复 100%") : (isChinese() ? `界面缩放 ${pct}% · Ctrl+0 恢复默认` : `Interface zoom ${pct}% · Ctrl+0 to reset`));
       window.requestAnimationFrame(() => window.dispatchEvent(new Event("mila:layout")));
     });
+    const onVisibility = (): void => {
+      if (document.visibilityState === "visible") {
+        void useWorkspace.getState().syncNow(true);
+      } else {
+        void useWorkspace.getState().flushSave();
+      }
+    };
+    const onOnline = (): void => {
+      void useWorkspace.getState().syncNow(true);
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("online", onOnline);
     return () => {
       window.removeEventListener("beforeunload", onBeforeUnload);
       window.removeEventListener("dragover", guardFileDrop);
       window.removeEventListener("drop", guardFileDrop);
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("online", onOnline);
       offBeforeClose?.();
       offZoom?.();
     };
