@@ -785,7 +785,7 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
     return () => canvas.removeEventListener("wheel", onWheel);
   }, []);
 
-  /* Touch two-finger pinch-to-zoom & pan for iPhone / iPad PWA. */
+  /* Touch two-finger pinch-to-zoom/pan + single-finger long-press (480ms) context menu for iPhone / iPad PWA. */
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -795,6 +795,16 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
       midY: number;
       cam: Camera;
     } | null = null;
+    let longPressTimer: number | null = null;
+    let longPressStart: { x: number; y: number } | null = null;
+
+    const clearLongPress = (): void => {
+      if (longPressTimer !== null) {
+        window.clearTimeout(longPressTimer);
+        longPressTimer = null;
+      }
+      longPressStart = null;
+    };
 
     const measureTouches = (touches: TouchList) => {
       const t0 = touches[0];
@@ -808,15 +818,58 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
 
     const onTouchStart = (event: TouchEvent): void => {
       if (event.touches.length === 2) {
+        clearLongPress();
         const m = measureTouches(event.touches);
         const camNow = selectCamera(useWorkspace.getState()) ?? DEFAULT_CAMERA;
         pinch = { ...m, cam: { ...camNow } };
         event.preventDefault();
+        return;
+      }
+      if (event.touches.length === 1) {
+        clearLongPress();
+        const target = event.target as HTMLElement | null;
+        if (!target || target.closest("input, textarea, [contenteditable='true'], button, .zoom-bar")) return;
+        const cardWrap = target.closest<HTMLElement>(".free-card, .column-card-slot");
+        const colEl = target.closest<HTMLElement>(".column");
+        if (!cardWrap && !colEl) return;
+        const t = event.touches[0];
+        longPressStart = { x: t.clientX, y: t.clientY };
+        const clientX = t.clientX;
+        const clientY = t.clientY;
+        longPressTimer = window.setTimeout(() => {
+          longPressTimer = null;
+          const boardNow = selectCurrentBoard(useWorkspace.getState());
+          if (!boardNow) return;
+          const synthetic = {
+            clientX,
+            clientY,
+            preventDefault: () => {},
+            stopPropagation: () => {},
+          } as unknown as ReactMouseEvent;
+          if (cardWrap?.dataset.cardId) {
+            const card = findCardInBoard(boardNow, cardWrap.dataset.cardId);
+            if (card) {
+              onCardMenu(synthetic, card, colEl?.dataset.columnId);
+              return;
+            }
+          }
+          if (colEl?.dataset.columnId) {
+            const column = boardNow.columns.find((c) => c.id === colEl.dataset.columnId);
+            if (column) onColumnMenu(synthetic, column);
+          }
+        }, 480);
       }
     };
 
     const onTouchMove = (event: TouchEvent): void => {
+      if (longPressStart && event.touches.length === 1) {
+        const t = event.touches[0];
+        if (Math.hypot(t.clientX - longPressStart.x, t.clientY - longPressStart.y) > 10) {
+          clearLongPress();
+        }
+      }
       if (event.touches.length !== 2 || !pinch) return;
+      clearLongPress();
       event.preventDefault();
       const rect = canvas.getBoundingClientRect();
       const m = measureTouches(event.touches);
@@ -836,6 +889,7 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
     };
 
     const onTouchEnd = (event: TouchEvent): void => {
+      clearLongPress();
       if (event.touches.length < 2) pinch = null;
     };
 
@@ -844,12 +898,13 @@ export function Canvas({ toolSnap, onCardMenu, onColumnMenu, onConnectorMenu }: 
     canvas.addEventListener("touchend", onTouchEnd);
     canvas.addEventListener("touchcancel", onTouchEnd);
     return () => {
+      clearLongPress();
       canvas.removeEventListener("touchstart", onTouchStart);
       canvas.removeEventListener("touchmove", onTouchMove);
       canvas.removeEventListener("touchend", onTouchEnd);
       canvas.removeEventListener("touchcancel", onTouchEnd);
     };
-  }, []);
+  }, [onCardMenu, onColumnMenu]);
 
   /* Space held: pan cursor + allow dragging from anywhere. */
   useEffect(() => {

@@ -11,10 +11,12 @@ import {
   FolderOpen,
   Image as ImageIcon,
   LayoutGrid,
+  MoreHorizontal,
   Pencil,
   Rows2,
   Shapes,
   Trash2,
+  X,
 } from "lucide-react";
 import {
   CARD_COLORS,
@@ -61,8 +63,10 @@ export function BoardView() {
   const board = useWorkspace(selectCurrentBoard);
   const openDocId = useWorkspace((s) => s.openDocId);
   const openPdfId = useWorkspace((s) => s.openPdfId);
+  const selection = useWorkspace((s) => s.selection);
   const selectedCardIds = useWorkspace((s) => s.selectedCardIds);
   const selectedColumnIds = useWorkspace((s) => s.selectedColumnIds);
+  const selectedConnectorIds = useWorkspace((s) => s.selectedConnectorIds);
   const multiCount = selectedCardIds.length + selectedColumnIds.length;
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [renameFolder, setRenameFolder] = useState<{ cardId: string; columnId?: string; initial: string; kind: "folder" | "pdf" } | null>(null);
@@ -149,6 +153,49 @@ export function BoardView() {
   const openPdfLoc = board && openPdfId ? findItemLocation(board, openPdfId) : null;
   const openPdfCard = openPdfLoc && openPdfLoc.card.type === "pdf" ? openPdfLoc.card : null;
   const openPdfColumnId = openPdfLoc?.column?.id;
+
+  const selectedCard =
+    selection?.kind === "card" && board ? findCardInBoard(board, selection.id) : null;
+  const selectedColumn =
+    selection?.kind === "column" && board ? board.columns.find((c) => c.id === selection.id) ?? null : null;
+  const selectedConnector =
+    selection?.kind === "connector" && board
+      ? (board.connectors ?? []).find((c) => c.id === selection.id) ?? null
+      : null;
+  const hasMobileSelection =
+    !openDocCard &&
+    !openPdfCard &&
+    !menu &&
+    Boolean(selectedCard || selectedColumn || selectedConnector || multiCount > 1 || selectedConnectorIds.length > 0);
+
+  const openSelectedContextMenu = (): void => {
+    const cx = Math.round(window.innerWidth / 2);
+    const cy = Math.round(window.innerHeight / 2);
+    if (multiCount > 1) {
+      setMenu({ kind: "multi", x: cx, y: cy });
+    } else if (selection?.kind === "card" && selectedCard) {
+      setMenu({ kind: "card", x: cx, y: cy, cardId: selectedCard.id, columnId: selection.columnId });
+    } else if (selection?.kind === "column" && selectedColumn) {
+      setMenu({ kind: "column", x: cx, y: cy, columnId: selectedColumn.id });
+    } else if (selection?.kind === "connector" && selectedConnector) {
+      setMenu({ kind: "connector", x: cx, y: cy, connectorId: selectedConnector.id });
+    }
+  };
+
+  const openSelectedPrimary = (): void => {
+    if (!selectedCard) return;
+    if (selectedCard.type === "doc") {
+      st().openDoc(selectedCard.id);
+    } else if (selectedCard.type === "pdf") {
+      st().openPdf(selectedCard.id);
+    } else if (selectedCard.type === "folder") {
+      st().enterFolder(selectedCard.id);
+    } else if (selectedCard.type === "link") {
+      const normalized = normalizeUrl(selectedCard.url);
+      if (normalized) void window.mila?.shell.openExternal(normalized);
+      else st().showToast(tr("Add a valid URL first", "这张卡片还没有有效的链接"));
+    }
+  };
 
   useEffect(() => {
     if (openDocId || openPdfId) setMenu(null);
@@ -332,9 +379,42 @@ export function BoardView() {
   };
 
   return (
-    <div className="board-view">
+    <div className={`board-view${hasMobileSelection ? " has-mobile-selection" : ""}`}>
       <Toolbar toolSnap={toolSnap} />
       <Canvas toolSnap={toolSnap} onCardMenu={openCardMenu} onColumnMenu={openColumnMenu} onConnectorMenu={openConnectorMenu} />
+
+      {hasMobileSelection && (
+        <div className="mobile-selection-bar" role="toolbar" aria-label={tr("Selected item actions", "选中对象操作")}>
+          {selectedCard && (selectedCard.type === "doc" || selectedCard.type === "pdf" || selectedCard.type === "folder" || selectedCard.type === "link") && (
+            <button type="button" className="mobile-sel-btn is-primary" onClick={openSelectedPrimary}>
+              {selectedCard.type === "folder" ? <FolderOpen size={15} /> : selectedCard.type === "pdf" ? <BookOpen size={15} /> : selectedCard.type === "link" ? <ExternalLink size={15} /> : <FileText size={15} />}
+              <span>{tr("Open", "打开")}</span>
+            </button>
+          )}
+          <button type="button" className="mobile-sel-btn" onClick={openSelectedContextMenu}>
+            <MoreHorizontal size={15} />
+            <span>{tr("Options", "更多")}</span>
+          </button>
+          {selectedCard && (
+            <button type="button" className="mobile-sel-btn" onClick={() => st().duplicateCard(selectedCard.id, selection?.kind === "card" ? selection.columnId : undefined)}>
+              <Copy size={15} />
+              <span>{tr("Copy", "复制")}</span>
+            </button>
+          )}
+          <button type="button" className="mobile-sel-btn is-danger" onClick={() => st().deleteSelection()}>
+            <Trash2 size={15} />
+            <span>{tr("Delete", "删除")}</span>
+          </button>
+          <button
+            type="button"
+            className="mobile-sel-btn is-close"
+            aria-label={tr("Clear selection", "取消选中")}
+            onClick={() => st().clearSelection()}
+          >
+            <X size={15} />
+          </button>
+        </div>
+      )}
 
       {menu?.kind === "card" && menuCard && renderCardMenu(menuCard, menu.columnId)}
 
