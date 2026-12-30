@@ -87,20 +87,36 @@ export function Toolbar({ toolSnap }: { toolSnap: React.RefObject<ToolSnap | nul
   const [helpOpen, setHelpOpen] = useState(false);
   const [ghost, setGhost] = useState<Preview | null>(null);
   const cancelRef = useRef<(() => void) | null>(null);
+  const mobileTapStepRef = useRef(0);
 
   useEffect(() => () => cancelRef.current?.(), []);
 
+  const placeToolAtCenter = (toolId: ToolId): void => {
+    const store = useWorkspace.getState();
+    const canvas = document.querySelector<HTMLElement>(".canvas");
+    if (!canvas) return;
+    const cam = selectCamera(store) ?? DEFAULT_CAMERA;
+    const step = mobileTapStepRef.current % 5;
+    mobileTapStepRef.current += 1;
+    const offsetX = (step - 1) * 18;
+    const offsetY = (step - 1) * 32;
+    const cx = (canvas.clientWidth / 2 + offsetX - cam.x) / cam.zoom;
+    const cy = (canvas.clientHeight / 2 + offsetY - cam.y) / cam.zoom;
+    if (toolId === "column") store.addColumnAt(cx, cy, true);
+    else void store.addFreeCardAt(toolId as ToolCardType, cx, cy);
+  };
+
   /**
-   * Tools are drag-only: press one on the left rail, drag it over the canvas and release where it should go.
-   * A plain click never creates anything — it only shows a short hint so nobody wonders why nothing happened.
+   * Desktop: tools are drag-only (press on left rail, drag onto canvas and release).
+   * Mobile/touch: allow native horizontal scrolling of the bottom dock and tap to place at canvas center.
    */
   const startToolDrag = (event: ReactPointerEvent<HTMLButtonElement>, tool: (typeof TOOLS)[number]): void => {
     if (event.button !== 0) return;
+    if (event.pointerType === "touch" || window.innerWidth <= 768) return;
     cancelRef.current?.();
     event.preventDefault();
     event.stopPropagation();
 
-    const isTouch = event.pointerType === "touch";
     const startX = event.clientX;
     const startY = event.clientY;
     let lastX = startX;
@@ -153,18 +169,6 @@ export function Toolbar({ toolSnap }: { toolSnap: React.RefObject<ToolSnap | nul
 
       const store = useWorkspace.getState();
       if (!moved) {
-        if (commit && isTouch) {
-          // On touch screens (iPhone / iPad PWA), tapping a toolbar tool places it at the center of the canvas.
-          const canvas = document.querySelector<HTMLElement>(".canvas");
-          if (canvas) {
-            const cam = selectCamera(store) ?? DEFAULT_CAMERA;
-            const cx = (canvas.clientWidth / 2 - cam.x) / cam.zoom;
-            const cy = (canvas.clientHeight / 2 - cam.y) / cam.zoom;
-            if (tool.id === "column") store.addColumnAt(cx, cy, true);
-            else void store.addFreeCardAt(tool.id as ToolCardType, cx, cy);
-          }
-          return;
-        }
         if (commit) store.showToast(HINT(tool.label));
         return;
       }
@@ -229,6 +233,7 @@ export function Toolbar({ toolSnap }: { toolSnap: React.RefObject<ToolSnap | nul
 
   const startConnectorDrag = (event: ReactPointerEvent<HTMLButtonElement>): void => {
     if (event.button !== 0) return;
+    if (event.pointerType === "touch" || window.innerWidth <= 768) return;
     cancelRef.current?.();
     event.preventDefault();
     event.stopPropagation();
@@ -291,6 +296,11 @@ export function Toolbar({ toolSnap }: { toolSnap: React.RefObject<ToolSnap | nul
                 title={tool.title}
                 aria-label={tool.title}
                 onPointerDown={(event) => startToolDrag(event, tool)}
+                onClick={(event) => {
+                  if (window.innerWidth <= 768 || (event.nativeEvent as PointerEvent).pointerType === "touch") {
+                    placeToolAtCenter(tool.id);
+                  }
+                }}
                 onKeyDown={(event) => hintFromKeyboard(event, tool)}
               >
                 <span className="tool-icon">
@@ -302,7 +312,11 @@ export function Toolbar({ toolSnap }: { toolSnap: React.RefObject<ToolSnap | nul
           })}
           <button type="button" className="tool-btn tool-connector" title={tr("Click or drag to add a line", "单击或拖到画布上新建连线")} aria-label={tr("New line", "新建连线")}
             onPointerDown={startConnectorDrag}
-            onClick={(event) => { if (event.detail === 0) addConnectorAtCenter(); }}
+            onClick={(event) => {
+              if (event.detail === 0 || window.innerWidth <= 768 || (event.nativeEvent as PointerEvent).pointerType === "touch") {
+                addConnectorAtCenter();
+              }
+            }}
             onKeyDown={(event) => {
               if (event.key === "Enter" || event.key === " ") { event.preventDefault(); addConnectorAtCenter(); }
             }}>

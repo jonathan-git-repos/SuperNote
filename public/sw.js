@@ -1,6 +1,6 @@
 /* SuperNote PWA Service Worker — offline shell caching with network-bypass for /api/* sync routes. */
 
-const CACHE_NAME = "supernote-pwa-shell-v1";
+const CACHE_NAME = "supernote-pwa-shell-v2";
 const PRECACHE_URLS = ["./", "./index.html", "./manifest.webmanifest"];
 
 self.addEventListener("install", (event) => {

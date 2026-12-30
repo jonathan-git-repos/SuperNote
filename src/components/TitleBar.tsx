@@ -1,6 +1,7 @@
 import { tr } from "../lib/i18n";
 import { useEffect, useState } from "react";
 import {
+  ChevronLeft,
   ChevronRight,
   CircleAlert,
   Cloud,
@@ -117,10 +118,21 @@ export function TitleBar() {
         </button>
         {doc && (
           <>
+            {parentCrumbs.length > 0 && (
+              <button
+                type="button"
+                className="topbar-icon-btn topbar-mobile-back"
+                title={tr("Back to parent board", "返回上一级画板")}
+                aria-label={tr("Back to parent board", "返回上一级画板")}
+                onClick={() => navigate(chainIds.slice(0, -1))}
+              >
+                <ChevronLeft size={18} />
+              </button>
+            )}
             <span className="topbar-divider" />
             <button
               type="button"
-              className="topbar-icon-btn"
+              className="topbar-icon-btn topbar-home-btn"
               title={tr("Back to top level", "回到最外层画布")}
               aria-label={tr("Back to top level", "回到最外层画布")}
               onClick={() => st().goToRoot()}
