@@ -215,6 +215,46 @@ export function mergeBoardNodes(local: BoardNode, remote: BoardNode, localNewer:
   };
 }
 
+export function isBoardEmpty(doc: BoardDoc): boolean {
+  const root = doc?.root;
+  if (!root) return true;
+  return (
+    (root.columns?.length ?? 0) === 0 &&
+    (root.freeCards?.length ?? 0) === 0 &&
+    (root.connectors?.length ?? 0) === 0
+  );
+}
+
+/**
+ * Merge content from a secondary root board (e.g. created offline on a new device before connecting sync)
+ * into the canonical primary root board while preserving the canonical board's ID, title, and root ID.
+ */
+export function absorbBoardIntoPrimary(primary: BoardDoc, secondary: BoardDoc): BoardDoc {
+  if (isBoardEmpty(secondary)) return structuredClone(primary);
+  const merged = mergeBoardDocs(primary, {
+    ...structuredClone(secondary),
+    id: primary.id,
+    title: primary.title,
+    root: {
+      ...structuredClone(secondary.root),
+      id: primary.root.id,
+      title: primary.root.title,
+    },
+    updatedAt: Math.min(secondary.updatedAt || 0, Math.max(0, (primary.updatedAt || Date.now()) - 1)),
+  });
+  return {
+    ...merged,
+    id: primary.id,
+    title: primary.root.title || primary.title,
+    root: {
+      ...merged.root,
+      id: primary.root.id,
+      title: primary.root.title || primary.title,
+    },
+    updatedAt: Math.max(primary.updatedAt || 0, secondary.updatedAt || 0, Date.now()),
+  };
+}
+
 export function mergeBoardDocs(local: BoardDoc, remote: BoardDoc): BoardDoc {
   const localNewer = (local.updatedAt ?? 0) >= (remote.updatedAt ?? 0);
   const preferred = localNewer ? local : remote;

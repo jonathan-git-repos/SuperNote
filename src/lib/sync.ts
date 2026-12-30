@@ -1,5 +1,5 @@
 import type { BoardDoc, MilaBridge, WorkspaceIndex } from "../types";
-import { collectBoardAssets, mergeBoardDocs, restoreLocalViews, stripLocalViews } from "./syncMerge";
+import { absorbBoardIntoPrimary, collectBoardAssets, isBoardEmpty, mergeBoardDocs, restoreLocalViews, stripLocalViews } from "./syncMerge";
 import { registerRemoteAssetFetcher } from "./webBridge";
 
 /**
@@ -71,6 +71,7 @@ export interface SyncRunResult {
   pulledBoardIds: string[];
   pushedBoardIds: string[];
   deletedBoardIds: string[];
+  primaryBoardId: string | null;
   indexUpdated: boolean;
   index: WorkspaceIndex | null;
 }
@@ -281,7 +282,7 @@ async function ensureLocalAssetsOnDesktop(
 export async function runCloudSync(bridge: MilaBridge): Promise<SyncRunResult> {
   const cfg = getSyncConfig();
   if (!isSyncConfigured(cfg)) {
-    return { pulledBoardIds: [], pushedBoardIds: [], deletedBoardIds: [], indexUpdated: false, index: null };
+    return { pulledBoardIds: [], pushedBoardIds: [], deletedBoardIds: [], primaryBoardId: null, indexUpdated: false, index: null };
   }
 
   const base = normalizeUrl(cfg.serverUrl);
@@ -338,10 +339,11 @@ export async function runCloudSync(bridge: MilaBridge): Promise<SyncRunResult> {
     const isDirtyLocally = Boolean(meta.dirtyBoards[remoteSummary.id]);
 
     if (remoteSummary.deleted) {
-      if (localBoardIds.has(remoteSummary.id) && !isDirtyLocally && remoteSummary.rev > knownRev) {
+      if (localBoardIds.has(remoteSummary.id) && remoteSummary.rev > knownRev) {
         const res = await bridge.boards.delete(remoteSummary.id);
         localIndex = res.index;
         localBoardIds.delete(remoteSummary.id);
+        delete meta.dirtyBoards[remoteSummary.id];
         meta.boardRevs[remoteSummary.id] = remoteSummary.rev;
         deletedBoardIds.push(remoteSummary.id);
         indexUpdated = true;
@@ -392,8 +394,72 @@ export async function runCloudSync(bridge: MilaBridge): Promise<SyncRunResult> {
     }
   }
 
-  // 4) Push local boards that are new (not on remote yet) or marked dirty.
-  for (const boardId of localIndex.boardOrder) {
+  // 4) Single-root-board consolidation: SuperNote uses one unified root canvas across all devices.
+  // Pick one canonical primary board ID (prefer remote workspace boardOrder / oldest active remote board).
+  const activeRemoteBoards = manifest.boards.filter((b) => !b.deleted);
+  const activeRemoteSet = new Set(activeRemoteBoards.map((b) => b.id));
+  let primaryBoardId: string | null =
+    manifest.workspace.boardOrder.find((id) => activeRemoteSet.has(id)) ??
+    [...activeRemoteBoards].sort((a, b) => a.createdAt - b.createdAt)[0]?.id ??
+    localIndex.recent.find((id) => localBoardIds.has(id)) ??
+    localIndex.boardOrder[0] ??
+    null;
+
+  // Consolidate any extra local root boards into `primaryBoardId` so Mac, Windows, and iPhone
+  // always stay locked onto the exact same board without losing offline edits.
+  if (primaryBoardId && localBoardIds.has(primaryBoardId)) {
+    const extraLocalIds = localIndex.boardOrder.filter((id) => id !== primaryBoardId);
+    if (extraLocalIds.length > 0) {
+      let primaryDoc = await bridge.boards.load(primaryBoardId);
+      let primaryModified = false;
+
+      for (const extraId of extraLocalIds) {
+        let extraDoc: BoardDoc | null = null;
+        try {
+          extraDoc = await bridge.boards.load(extraId);
+        } catch {
+          extraDoc = null;
+        }
+        if (extraDoc && !isBoardEmpty(extraDoc)) {
+          await uploadMissingAssets(bridge, base, token, collectBoardAssets(extraDoc), uploadedSet);
+          primaryDoc = absorbBoardIntoPrimary(primaryDoc, extraDoc);
+          primaryModified = true;
+        }
+        const delRes = await bridge.boards.delete(extraId);
+        localIndex = delRes.index;
+        localBoardIds.delete(extraId);
+        delete meta.dirtyBoards[extraId];
+        deletedBoardIds.push(extraId);
+        indexUpdated = true;
+
+        // If the extra board also existed on remote as active, mark it deleted remotely so all devices drop it.
+        const remoteExtra = remoteById.get(extraId);
+        if (remoteExtra && !remoteExtra.deleted) {
+          const baseRev = Math.max(meta.boardRevs[extraId] ?? 0, remoteExtra.rev);
+          const delRemote = await fetch(`${base}/api/sync/boards/${encodeURIComponent(extraId)}`, {
+            method: "PUT",
+            headers: authHeaders(token, { "Content-Type": "application/json" }),
+            body: JSON.stringify({ baseRev, deleted: true }),
+          }).catch(() => null);
+          if (delRemote?.ok) {
+            const ack = (await delRemote.json()) as { rev: number };
+            meta.boardRevs[extraId] = ack.rev;
+          }
+        }
+      }
+
+      if (primaryModified) {
+        const saved = await bridge.boards.save({ id: primaryBoardId, doc: primaryDoc });
+        localIndex = saved.index;
+        meta.dirtyBoards[primaryBoardId] = Date.now();
+        pulledBoardIds.push(primaryBoardId);
+        indexUpdated = true;
+      }
+    }
+  }
+
+  // 5) Push local boards that are new (not on remote yet) or marked dirty.
+  for (const boardId of [...localIndex.boardOrder]) {
     const remote = remoteById.get(boardId);
     const isNewToRemote = !remote;
     const isDirty = Boolean(meta.dirtyBoards[boardId]);
@@ -407,23 +473,7 @@ export async function runCloudSync(bridge: MilaBridge): Promise<SyncRunResult> {
       continue;
     }
 
-    // If remote already has boards and this local board is just a fresh blank auto-created board on an empty device,
-    // skip pushing an empty duplicate placeholder when remote boards were already pulled!
-    const isBlankDefault =
-      isNewToRemote &&
-      pulledBoardIds.length > 0 &&
-      (localDoc.root.columns ?? []).length === 0 &&
-      (localDoc.root.freeCards ?? []).length === 0 &&
-      (localDoc.root.connectors ?? []).length === 0 &&
-      !isDirty;
-    if (isBlankDefault) {
-      const delRes = await bridge.boards.delete(boardId);
-      localIndex = delRes.index;
-      indexUpdated = true;
-      continue;
-    }
-
-    // Upload all referenced images / PDFs / EPUBs to R2 first.
+    // Upload all referenced images / PDFs / EPUBs first.
     await uploadMissingAssets(bridge, base, token, collectBoardAssets(localDoc), uploadedSet);
 
     let baseRev = meta.boardRevs[boardId] ?? (remote ? remote.rev : 0);
@@ -501,6 +551,7 @@ export async function runCloudSync(bridge: MilaBridge): Promise<SyncRunResult> {
     pulledBoardIds,
     pushedBoardIds,
     deletedBoardIds,
+    primaryBoardId,
     indexUpdated,
     index: localIndex,
   };

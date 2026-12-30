@@ -11,7 +11,7 @@ const transpiled = ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
 }).outputText;
 const mod = await import(`data:text/javascript;base64,${Buffer.from(transpiled, "utf8").toString("base64")}`);
-const { stripLocalViews, restoreLocalViews, collectBoardAssets, mergeBoardDocs } = mod;
+const { stripLocalViews, restoreLocalViews, collectBoardAssets, mergeBoardDocs, absorbBoardIntoPrimary, isBoardEmpty } = mod;
 
 test("stripLocalViews removes camera views and restoreLocalViews preserves device camera", () => {
   const local = {
@@ -214,4 +214,59 @@ test("mergeBoardDocs merges cards, PDF annotations, calendar plans, and nested f
 
   assert.deepEqual(merged.root.connectors.map((c) => c.id).sort(), ["conn_iphone", "conn_mac"]);
   assert.deepEqual(merged.view, { x: 50, y: 60, zoom: 1.2 });
+});
+
+test("absorbBoardIntoPrimary keeps primary board id and title while absorbing secondary device cards without loss", () => {
+  const primary = {
+    version: 1,
+    id: "b_windows",
+    title: "Main Workspace",
+    color: "sky",
+    createdAt: 1000,
+    updatedAt: 2000,
+    root: {
+      id: "root_win",
+      title: "Main Workspace",
+      columns: [],
+      freeCards: [
+        { x: 0, y: 0, width: 240, card: { id: "c_win", type: "note", title: "Win", body: "windows note", color: "white" } },
+      ],
+      connectors: [],
+    },
+  };
+  const emptySecondary = {
+    version: 1,
+    id: "b_empty",
+    title: "Untitled board",
+    color: "sky",
+    createdAt: 3000,
+    updatedAt: 3000,
+    root: { id: "root_empty", title: "Untitled board", columns: [], freeCards: [], connectors: [] },
+  };
+  assert.equal(isBoardEmpty(emptySecondary), true);
+  assert.equal(isBoardEmpty(primary), false);
+
+  const secondary = {
+    version: 1,
+    id: "b_iphone",
+    title: "Untitled board",
+    color: "sky",
+    createdAt: 3000,
+    updatedAt: 9000,
+    root: {
+      id: "root_ios",
+      title: "Untitled board",
+      columns: [],
+      freeCards: [
+        { x: 260, y: 0, width: 240, card: { id: "c_ios", type: "note", title: "iPhone", body: "offline ios note", color: "butter" } },
+      ],
+      connectors: [],
+    },
+  };
+
+  const consolidated = absorbBoardIntoPrimary(primary, secondary);
+  assert.equal(consolidated.id, "b_windows");
+  assert.equal(consolidated.root.id, "root_win");
+  assert.equal(consolidated.title, "Main Workspace");
+  assert.deepEqual(consolidated.root.freeCards.map((f) => f.card.id).sort(), ["c_ios", "c_win"]);
 });

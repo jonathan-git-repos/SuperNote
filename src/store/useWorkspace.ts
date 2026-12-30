@@ -561,20 +561,21 @@ export const useWorkspace = create<StoreState>((set, get) => ({
         const currentDocId = stateNow.doc?.id ?? null;
 
         if (nextIndex) {
-          if (currentDocId && result.deletedBoardIds.includes(currentDocId)) {
-            const fallbackId = nextIndex.recent[0] ?? nextIndex.boardOrder[0];
-            if (fallbackId) {
-              const reloaded = normalizeBoardDoc(await api.boards.load(fallbackId));
-              set({
-                index: nextIndex,
-                doc: reloaded,
-                pathIds: [reloaded.root.id],
-                openDocId: null,
-                openPdfId: null,
-              });
-            } else {
-              set({ index: nextIndex });
-            }
+          const targetPrimaryId =
+            result.primaryBoardId && nextIndex.summaries[result.primaryBoardId]
+              ? result.primaryBoardId
+              : nextIndex.recent[0] ?? nextIndex.boardOrder[0] ?? null;
+
+          if (targetPrimaryId && currentDocId !== targetPrimaryId) {
+            // Automatically align the active canvas to the single canonical primary root board across all devices.
+            const reloaded = normalizeBoardDoc(await api.boards.load(targetPrimaryId));
+            set({
+              index: nextIndex,
+              doc: reloaded,
+              pathIds: [reloaded.root.id],
+              openDocId: null,
+              openPdfId: null,
+            });
           } else if (currentDocId && result.pulledBoardIds.includes(currentDocId)) {
             // Reload the currently open board if remote edits were pulled or merged.
             const reloaded = normalizeBoardDoc(await api.boards.load(currentDocId));
@@ -584,19 +585,6 @@ export const useWorkspace = create<StoreState>((set, get) => ({
               doc: reloaded,
               pathIds: chain.length > 0 ? chain.map((b) => b.id) : [reloaded.root.id],
             });
-          } else if (result.pulledBoardIds.length > 0 && currentDocId && !nextIndex.summaries[currentDocId]) {
-            // Blank placeholder board was replaced by synced remote boards.
-            const targetId = result.pulledBoardIds[0] ?? nextIndex.boardOrder[0];
-            if (targetId) {
-              const reloaded = normalizeBoardDoc(await api.boards.load(targetId));
-              set({
-                index: nextIndex,
-                doc: reloaded,
-                pathIds: [reloaded.root.id],
-                openDocId: null,
-                openPdfId: null,
-              });
-            }
           } else if (result.indexUpdated) {
             set({ index: nextIndex });
           }

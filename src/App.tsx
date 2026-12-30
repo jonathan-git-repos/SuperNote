@@ -60,9 +60,15 @@ export default function App() {
     const onOnline = (): void => {
       void useWorkspace.getState().syncNow(true);
     };
+    const syncPollTimer = window.setInterval(() => {
+      if (document.visibilityState === "visible" && navigator.onLine !== false) {
+        void useWorkspace.getState().syncNow(true);
+      }
+    }, 30_000);
     document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener("online", onOnline);
     return () => {
+      window.clearInterval(syncPollTimer);
       window.removeEventListener("beforeunload", onBeforeUnload);
       window.removeEventListener("dragover", guardFileDrop);
       window.removeEventListener("drop", guardFileDrop);
