@@ -56,17 +56,18 @@ interface EpubPrefs {
 }
 
 function loadEpubPrefs(): EpubPrefs {
+  const defaultSidebar = typeof window !== "undefined" ? window.innerWidth > 768 : true;
   try {
     const raw = window.localStorage.getItem(EPUB_PREFS_KEY);
-    if (!raw) return { fontScale: 1, sidebarOpen: true, defaultColor: "yellow" };
+    if (!raw) return { fontScale: 1, sidebarOpen: defaultSidebar, defaultColor: "yellow" };
     const parsed = JSON.parse(raw) as Partial<EpubPrefs>;
     return {
       fontScale: clamp(Number(parsed.fontScale) || 1, 0.7, 1.8),
-      sidebarOpen: parsed.sidebarOpen !== false,
+      sidebarOpen: typeof window !== "undefined" && window.innerWidth <= 768 ? false : parsed.sidebarOpen !== false,
       defaultColor: parsed.defaultColor ?? "yellow",
     };
   } catch {
-    return { fontScale: 1, sidebarOpen: true, defaultColor: "yellow" };
+    return { fontScale: 1, sidebarOpen: defaultSidebar, defaultColor: "yellow" };
   }
 }
 

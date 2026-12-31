@@ -81,6 +81,7 @@ function extFromName(name: string): string {
 }
 
 let dbPromise: Promise<IDBDatabase> | null = null;
+const inFlightAssetDownloads = new Map<string, Promise<Uint8Array | null>>();
 
 function openDb(): Promise<IDBDatabase> {
   if (!dbPromise) {
@@ -92,51 +93,92 @@ function openDb(): Promise<IDBDatabase> {
         if (!db.objectStoreNames.contains(STORE_BOARDS)) db.createObjectStore(STORE_BOARDS);
         if (!db.objectStoreNames.contains(STORE_ASSETS)) db.createObjectStore(STORE_ASSETS);
       };
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => reject(req.error ?? new Error("Failed to open IndexedDB"));
+      req.onsuccess = () => {
+        const db = req.result;
+        // iOS Safari PWA aggressively closes idle IndexedDB handles when backgrounded.
+        // Reset cached promise on close/versionchange so the next sync reopens cleanly.
+        db.onclose = () => {
+          dbPromise = null;
+        };
+        db.onversionchange = () => {
+          db.close();
+          dbPromise = null;
+        };
+        resolve(db);
+      };
+      req.onerror = () => {
+        dbPromise = null;
+        reject(req.error ?? new Error("Failed to open IndexedDB"));
+      };
     });
   }
   return dbPromise;
 }
 
+async function runIdb<T>(fn: (db: IDBDatabase) => Promise<T>): Promise<T> {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const db = await openDb();
+      return await fn(db);
+    } catch (error) {
+      const name = error instanceof DOMException ? error.name : "";
+      const msg = error instanceof Error ? error.message : String(error);
+      if (attempt === 0 && (name === "InvalidStateError" || /closing|closed/i.test(msg))) {
+        dbPromise = null;
+        continue;
+      }
+      throw error;
+    }
+  }
+  throw new Error("IndexedDB transaction failed");
+}
+
 async function idbGet<T>(storeName: string, key: string): Promise<T | undefined> {
-  const db = await openDb();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(storeName, "readonly");
-    const req = tx.objectStore(storeName).get(key);
-    req.onsuccess = () => resolve(req.result as T | undefined);
-    req.onerror = () => reject(req.error);
-  });
+  return runIdb(
+    (db) =>
+      new Promise((resolve, reject) => {
+        const tx = db.transaction(storeName, "readonly");
+        const req = tx.objectStore(storeName).get(key);
+        req.onsuccess = () => resolve(req.result as T | undefined);
+        req.onerror = () => reject(req.error);
+      }),
+  );
 }
 
 async function idbPut<T>(storeName: string, key: string, value: T): Promise<void> {
-  const db = await openDb();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(storeName, "readwrite");
-    tx.objectStore(storeName).put(value, key);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-  });
+  return runIdb(
+    (db) =>
+      new Promise((resolve, reject) => {
+        const tx = db.transaction(storeName, "readwrite");
+        tx.objectStore(storeName).put(value, key);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      }),
+  );
 }
 
 async function idbDelete(storeName: string, key: string): Promise<void> {
-  const db = await openDb();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(storeName, "readwrite");
-    tx.objectStore(storeName).delete(key);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-  });
+  return runIdb(
+    (db) =>
+      new Promise((resolve, reject) => {
+        const tx = db.transaction(storeName, "readwrite");
+        tx.objectStore(storeName).delete(key);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      }),
+  );
 }
 
 async function idbHas(storeName: string, key: string): Promise<boolean> {
-  const db = await openDb();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(storeName, "readonly");
-    const req = tx.objectStore(storeName).count(key);
-    req.onsuccess = () => resolve((req.result ?? 0) > 0);
-    req.onerror = () => reject(req.error);
-  });
+  return runIdb(
+    (db) =>
+      new Promise((resolve, reject) => {
+        const tx = db.transaction(storeName, "readonly");
+        const req = tx.objectStore(storeName).count(key);
+        req.onsuccess = () => resolve((req.result ?? 0) > 0);
+        req.onerror = () => reject(req.error);
+      }),
+  );
 }
 
 function countCards(node: BoardNode): number {
@@ -263,11 +305,21 @@ async function readAssetBytesInternal(asset: string): Promise<Uint8Array | null>
     return cached instanceof Uint8Array ? cached : new Uint8Array(cached);
   }
   if (remoteAssetFetcher) {
-    const downloaded = await remoteAssetFetcher(safe);
-    if (downloaded && downloaded.byteLength > 0) {
-      await idbPut(STORE_ASSETS, safe, downloaded.buffer.slice(downloaded.byteOffset, downloaded.byteOffset + downloaded.byteLength));
-      return downloaded;
+    let pending = inFlightAssetDownloads.get(safe);
+    if (!pending) {
+      pending = (async () => {
+        const downloaded = await remoteAssetFetcher!(safe);
+        if (downloaded && downloaded.byteLength > 0) {
+          await idbPut(STORE_ASSETS, safe, downloaded.buffer.slice(downloaded.byteOffset, downloaded.byteOffset + downloaded.byteLength));
+          return downloaded;
+        }
+        return null;
+      })().finally(() => {
+        inFlightAssetDownloads.delete(safe);
+      });
+      inFlightAssetDownloads.set(safe, pending);
     }
+    return pending;
   }
   return null;
 }

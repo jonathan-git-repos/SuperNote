@@ -78,21 +78,53 @@ export interface SyncRunResult {
 
 const STORAGE_KEY = "supernote:cloudSync:v1";
 
-function defaultServerUrl(): string {
-  if (typeof window !== "undefined" && window.mila?.platform === "web" && /^https?:\/\//i.test(window.location.origin)) {
-    return window.location.origin;
-  }
-  return "";
+function isBrowserHttpOrigin(): boolean {
+  if (typeof window === "undefined") return false;
+  const origin = window.location?.origin;
+  if (typeof origin !== "string" || !/^https?:\/\//i.test(origin)) return false;
+  // In Electron dev mode window.mila.platform is darwin/win32/linux, not "web".
+  if (window.mila && window.mila.platform && window.mila.platform !== "web") return false;
+  return true;
+}
+
+export function defaultSyncServerUrl(): string {
+  return isBrowserHttpOrigin() ? window.location.origin : "";
 }
 
 function normalizeUrl(raw: string): string {
-  return String(raw || "").trim().replace(/\/+$/, "");
+  let clean = String(raw || "").trim().replace(/\s+/g, "").replace(/\/+$/, "");
+  if (!clean) return "";
+  if (!/^https?:\/\//i.test(clean)) clean = `https://${clean}`;
+  return clean;
+}
+
+function normalizeToken(raw: string): string {
+  return String(raw || "").trim().replace(/[\r\n\s]+/g, "");
+}
+
+async function syncFetch(input: string, init: RequestInit = {}, timeoutMs = 25_000): Promise<Response> {
+  const controller = new AbortController();
+  const timer = globalThis.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(input, {
+      ...init,
+      cache: "no-store",
+      signal: controller.signal,
+    });
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") {
+      throw new Error("Sync request timed out — please check network or proxy");
+    }
+    throw error;
+  } finally {
+    globalThis.clearTimeout(timer);
+  }
 }
 
 function readMeta(): PersistedSyncMeta {
   const fallback: PersistedSyncMeta = {
     enabled: false,
-    serverUrl: defaultServerUrl(),
+    serverUrl: defaultSyncServerUrl(),
     token: "",
     boardRevs: {},
     dirtyBoards: {},
@@ -107,7 +139,7 @@ function readMeta(): PersistedSyncMeta {
     return {
       enabled: Boolean(parsed.enabled),
       serverUrl: typeof parsed.serverUrl === "string" && parsed.serverUrl.trim() ? normalizeUrl(parsed.serverUrl) : fallback.serverUrl,
-      token: typeof parsed.token === "string" ? parsed.token : "",
+      token: typeof parsed.token === "string" ? normalizeToken(parsed.token) : "",
       boardRevs: parsed.boardRevs && typeof parsed.boardRevs === "object" ? parsed.boardRevs : {},
       dirtyBoards: parsed.dirtyBoards && typeof parsed.dirtyBoards === "object" ? parsed.dirtyBoards : {},
       deletedBoards: parsed.deletedBoards && typeof parsed.deletedBoards === "object" ? parsed.deletedBoards : {},
@@ -136,23 +168,23 @@ export function getSyncConfig(): SyncConfig {
   const meta = readMeta();
   return {
     enabled: meta.enabled,
-    serverUrl: meta.serverUrl || defaultServerUrl(),
+    serverUrl: meta.serverUrl || defaultSyncServerUrl(),
     token: meta.token,
   };
 }
 
 export function isSyncConfigured(cfg?: SyncConfig): boolean {
   const c = cfg ?? getSyncConfig();
-  return Boolean(c.enabled && normalizeUrl(c.serverUrl) && c.token.trim().length >= 8);
+  return Boolean(c.enabled && normalizeUrl(c.serverUrl || defaultSyncServerUrl()) && normalizeToken(c.token).length >= 8);
 }
 
 export function saveSyncConfig(patch: Partial<SyncConfig>): SyncConfig {
   const meta = readMeta();
   if (patch.enabled !== undefined) meta.enabled = Boolean(patch.enabled);
-  if (patch.serverUrl !== undefined) meta.serverUrl = normalizeUrl(patch.serverUrl);
-  if (patch.token !== undefined) meta.token = patch.token.trim();
+  if (patch.serverUrl !== undefined) meta.serverUrl = normalizeUrl(patch.serverUrl) || defaultSyncServerUrl();
+  if (patch.token !== undefined) meta.token = normalizeToken(patch.token);
   writeMeta(meta);
-  return { enabled: meta.enabled, serverUrl: meta.serverUrl, token: meta.token };
+  return { enabled: meta.enabled, serverUrl: meta.serverUrl || defaultSyncServerUrl(), token: meta.token };
 }
 
 export function markBoardDirtyForSync(boardId: string): void {
@@ -186,12 +218,12 @@ function authHeaders(token: string, extra?: Record<string, string>): HeadersInit
 }
 
 export async function testSyncConnection(config: { serverUrl: string; token: string }): Promise<{ ok: boolean; error?: string; serverTime?: number }> {
-  const base = normalizeUrl(config.serverUrl);
-  const token = config.token.trim();
+  const base = normalizeUrl(config.serverUrl || defaultSyncServerUrl());
+  const token = normalizeToken(config.token);
   if (!base) return { ok: false, error: "Server URL is required" };
   if (token.length < 8) return { ok: false, error: "Sync token must be at least 8 characters" };
   try {
-    const res = await fetch(`${base}/api/sync/ping`, {
+    const res = await syncFetch(`${base}/api/sync/ping`, {
       method: "GET",
       headers: authHeaders(token),
     });
@@ -208,10 +240,14 @@ export async function downloadAssetFromCloud(asset: string): Promise<Uint8Array 
   const cfg = getSyncConfig();
   if (!isSyncConfigured(cfg)) return null;
   try {
-    const res = await fetch(`${normalizeUrl(cfg.serverUrl)}/api/sync/assets/${encodeURIComponent(asset)}`, {
-      method: "GET",
-      headers: authHeaders(cfg.token),
-    });
+    const res = await syncFetch(
+      `${normalizeUrl(cfg.serverUrl || defaultSyncServerUrl())}/api/sync/assets/${encodeURIComponent(asset)}`,
+      {
+        method: "GET",
+        headers: authHeaders(normalizeToken(cfg.token)),
+      },
+      60_000,
+    );
     if (!res.ok) return null;
     const ab = await res.arrayBuffer();
     return new Uint8Array(ab);
@@ -233,7 +269,7 @@ async function uploadMissingAssets(
   for (const asset of assets) {
     if (uploadedSet.has(asset)) continue;
     // Check if the asset already exists in R2 first to avoid redundant uploads.
-    const headRes = await fetch(`${base}/api/sync/assets/${encodeURIComponent(asset)}`, {
+    const headRes = await syncFetch(`${base}/api/sync/assets/${encodeURIComponent(asset)}`, {
       method: "HEAD",
       headers: authHeaders(token),
     });
@@ -245,11 +281,15 @@ async function uploadMissingAssets(
     if (!bytes || bytes.byteLength === 0) continue;
     const copy = new Uint8Array(bytes.byteLength);
     copy.set(bytes);
-    const putRes = await fetch(`${base}/api/sync/assets/${encodeURIComponent(asset)}`, {
-      method: "PUT",
-      headers: authHeaders(token, { "Content-Type": "application/octet-stream" }),
-      body: copy,
-    });
+    const putRes = await syncFetch(
+      `${base}/api/sync/assets/${encodeURIComponent(asset)}`,
+      {
+        method: "PUT",
+        headers: authHeaders(token, { "Content-Type": "application/octet-stream" }),
+        body: copy,
+      },
+      120_000,
+    );
     if (putRes.ok) {
       uploadedSet.add(asset);
     }
@@ -267,10 +307,14 @@ async function ensureLocalAssetsOnDesktop(
   for (const asset of assets) {
     const exists = await bridge.assets.has(asset);
     if (exists) continue;
-    const res = await fetch(`${base}/api/sync/assets/${encodeURIComponent(asset)}`, {
-      method: "GET",
-      headers: authHeaders(token),
-    });
+    const res = await syncFetch(
+      `${base}/api/sync/assets/${encodeURIComponent(asset)}`,
+      {
+        method: "GET",
+        headers: authHeaders(token),
+      },
+      90_000,
+    );
     if (!res.ok) continue;
     const bytes = new Uint8Array(await res.arrayBuffer());
     if (bytes.byteLength > 0) {
@@ -285,15 +329,15 @@ export async function runCloudSync(bridge: MilaBridge): Promise<SyncRunResult> {
     return { pulledBoardIds: [], pushedBoardIds: [], deletedBoardIds: [], primaryBoardId: null, indexUpdated: false, index: null };
   }
 
-  const base = normalizeUrl(cfg.serverUrl);
-  const token = cfg.token.trim();
+  const base = normalizeUrl(cfg.serverUrl || defaultSyncServerUrl());
+  const token = normalizeToken(cfg.token);
   const meta = readMeta();
   const uploadedSet = new Set(meta.uploadedAssets);
 
   // 1) Load local workspace index and remote manifest.
   const localWorkspace = await bridge.workspace.load();
   let localIndex = localWorkspace.index;
-  const manifestRes = await fetch(`${base}/api/sync/manifest`, {
+  const manifestRes = await syncFetch(`${base}/api/sync/manifest`, {
     method: "GET",
     headers: authHeaders(token),
   });
@@ -317,7 +361,7 @@ export async function runCloudSync(bridge: MilaBridge): Promise<SyncRunResult> {
       continue;
     }
     const baseRev = meta.boardRevs[deletedId] ?? remote.rev;
-    const res = await fetch(`${base}/api/sync/boards/${encodeURIComponent(deletedId)}`, {
+    const res = await syncFetch(`${base}/api/sync/boards/${encodeURIComponent(deletedId)}`, {
       method: "PUT",
       headers: authHeaders(token, { "Content-Type": "application/json" }),
       body: JSON.stringify({ baseRev, deleted: true }),
@@ -356,7 +400,7 @@ export async function runCloudSync(bridge: MilaBridge): Promise<SyncRunResult> {
     const needPull = !localBoardIds.has(remoteSummary.id) || remoteSummary.rev > knownRev;
     if (!needPull) continue;
 
-    const boardRes = await fetch(`${base}/api/sync/boards/${encodeURIComponent(remoteSummary.id)}`, {
+    const boardRes = await syncFetch(`${base}/api/sync/boards/${encodeURIComponent(remoteSummary.id)}`, {
       method: "GET",
       headers: authHeaders(token),
     });
@@ -436,7 +480,7 @@ export async function runCloudSync(bridge: MilaBridge): Promise<SyncRunResult> {
         const remoteExtra = remoteById.get(extraId);
         if (remoteExtra && !remoteExtra.deleted) {
           const baseRev = Math.max(meta.boardRevs[extraId] ?? 0, remoteExtra.rev);
-          const delRemote = await fetch(`${base}/api/sync/boards/${encodeURIComponent(extraId)}`, {
+          const delRemote = await syncFetch(`${base}/api/sync/boards/${encodeURIComponent(extraId)}`, {
             method: "PUT",
             headers: authHeaders(token, { "Content-Type": "application/json" }),
             body: JSON.stringify({ baseRev, deleted: true }),
@@ -480,7 +524,7 @@ export async function runCloudSync(bridge: MilaBridge): Promise<SyncRunResult> {
     let docToPush = stripLocalViews(localDoc);
 
     for (let attempt = 0; attempt < 2; attempt += 1) {
-      const putRes = await fetch(`${base}/api/sync/boards/${encodeURIComponent(boardId)}`, {
+      const putRes = await syncFetch(`${base}/api/sync/boards/${encodeURIComponent(boardId)}`, {
         method: "PUT",
         headers: authHeaders(token, { "Content-Type": "application/json" }),
         body: JSON.stringify({ baseRev, doc: docToPush }),
@@ -532,7 +576,7 @@ export async function runCloudSync(bridge: MilaBridge): Promise<SyncRunResult> {
       indexUpdated = true;
     }
   } else if (pushedBoardIds.length > 0 || deletedBoardIds.length > 0 || manifest.workspace.rev === 0) {
-    await fetch(`${base}/api/sync/workspace`, {
+    await syncFetch(`${base}/api/sync/workspace`, {
       method: "PUT",
       headers: authHeaders(token, { "Content-Type": "application/json" }),
       body: JSON.stringify({

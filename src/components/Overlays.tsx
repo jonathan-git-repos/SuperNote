@@ -2,7 +2,7 @@ import { tr, isChinese } from "../lib/i18n";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Check, Cloud, Folder as FolderIcon, FolderOpen, FolderSync, ImagePlus, Minus, Moon, Plus, RefreshCw, Sun, Trash2, X } from "lucide-react";
-import { testSyncConnection } from "../lib/sync";
+import { defaultSyncServerUrl, testSyncConnection } from "../lib/sync";
 import {
   CONNECTOR_STYLE_OPTIONS,
   CONNECTOR_WIDTH_OPTIONS,
@@ -541,7 +541,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
   const isWeb = window.mila?.platform === "web";
   const [choosingDir, setChoosingDir] = useState(false);
   const [zoomFactor, setZoomFactor] = useState<number>(1);
-  const [syncUrl, setSyncUrl] = useState<string>(syncConfig.serverUrl);
+  const [syncUrl, setSyncUrl] = useState<string>(() => syncConfig.serverUrl || defaultSyncServerUrl());
   const [syncToken, setSyncToken] = useState<string>(syncConfig.token);
   const [syncEnabled, setSyncEnabled] = useState<boolean>(syncConfig.enabled);
   const [testingSync, setTestingSync] = useState(false);
@@ -588,11 +588,15 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
 
   const zoomPct = Math.round(zoomFactor * 100);
 
+  const effectiveSyncUrl = (): string => syncUrl.trim() || defaultSyncServerUrl();
+
   const commitSyncSettings = (nextEnabled = syncEnabled): void => {
+    const resolvedUrl = effectiveSyncUrl();
+    if (!syncUrl.trim() && resolvedUrl) setSyncUrl(resolvedUrl);
     useWorkspace.getState().updateSyncConfig({
       enabled: nextEnabled,
-      serverUrl: syncUrl,
-      token: syncToken,
+      serverUrl: resolvedUrl,
+      token: syncToken.trim(),
     });
   };
 
@@ -600,9 +604,11 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
     if (testingSync) return;
     setTestingSync(true);
     setSyncFeedback(null);
+    const resolvedUrl = effectiveSyncUrl();
+    if (!syncUrl.trim() && resolvedUrl) setSyncUrl(resolvedUrl);
     commitSyncSettings(syncEnabled);
     try {
-      const res = await testSyncConnection({ serverUrl: syncUrl, token: syncToken });
+      const res = await testSyncConnection({ serverUrl: resolvedUrl, token: syncToken });
       if (res.ok) {
         setSyncFeedback({ ok: true, text: tr("Connected to Cloudflare Sync Worker.", "已成功连接到 Cloudflare 同步服务。") });
       } else {
@@ -614,14 +620,27 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
   };
 
   const handleSyncNow = async (): Promise<void> => {
+    setSyncFeedback(null);
+    const resolvedUrl = effectiveSyncUrl();
+    const cleanToken = syncToken.trim().replace(/[\r\n\s]+/g, "");
+    if (!resolvedUrl) {
+      setSyncFeedback({ ok: false, text: tr("Please enter your Cloudflare Worker URL.", "请填写 Cloudflare Worker 地址。") });
+      return;
+    }
+    if (cleanToken.length < 8) {
+      setSyncFeedback({ ok: false, text: tr("Sync token must be at least 8 characters.", "同步密钥长度至少为 8 位，请完整粘贴 SYNC_TOKEN。") });
+      return;
+    }
+    setSyncUrl(resolvedUrl);
+    setSyncToken(cleanToken);
     setSyncEnabled(true);
-    useWorkspace.getState().updateSyncConfig({ enabled: true, serverUrl: syncUrl, token: syncToken });
+    useWorkspace.getState().updateSyncConfig({ enabled: true, serverUrl: resolvedUrl, token: cleanToken });
     const ok = await useWorkspace.getState().syncNow(false);
     if (ok) {
       setSyncFeedback({ ok: true, text: tr("Workspace synced successfully.", "工作区已同步完成。") });
     } else {
-      const err = useWorkspace.getState().syncStatus.lastError;
-      if (err) setSyncFeedback({ ok: false, text: err });
+      const err = useWorkspace.getState().syncStatus.lastError || tr("Sync could not complete. Check your network and token.", "同步未能完成，请检查网络连接或密钥是否正确。");
+      setSyncFeedback({ ok: false, text: err });
     }
   };
 

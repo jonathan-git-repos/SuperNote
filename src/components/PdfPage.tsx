@@ -64,17 +64,18 @@ interface PdfPrefs {
 }
 
 function loadPdfPrefs(): PdfPrefs {
+  const defaultSidebar = typeof window !== "undefined" ? window.innerWidth > 768 : true;
   try {
     const raw = window.localStorage.getItem(PDF_PREFS_KEY);
-    if (!raw) return { scale: 1.15, sidebarOpen: true, defaultColor: "yellow" };
+    if (!raw) return { scale: 1.15, sidebarOpen: defaultSidebar, defaultColor: "yellow" };
     const parsed = JSON.parse(raw) as Partial<PdfPrefs>;
     return {
       scale: clamp(Number(parsed.scale) || 1.15, 0.5, 2.5),
-      sidebarOpen: parsed.sidebarOpen !== false,
+      sidebarOpen: typeof window !== "undefined" && window.innerWidth <= 768 ? false : parsed.sidebarOpen !== false,
       defaultColor: parsed.defaultColor ?? "yellow",
     };
   } catch {
-    return { scale: 1.15, sidebarOpen: true, defaultColor: "yellow" };
+    return { scale: 1.15, sidebarOpen: defaultSidebar, defaultColor: "yellow" };
   }
 }
 

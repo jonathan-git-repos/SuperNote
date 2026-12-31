@@ -669,12 +669,21 @@ export const useWorkspace = create<StoreState>((set, get) => ({
         }
       }
       savedVersion = changeVersion;
+      const syncCfg = getSyncConfig();
+      const syncMeta = getSyncMetaSnapshot();
       set({
         ready: true,
         bootError: null,
         info,
         index,
         theme,
+        syncConfig: syncCfg,
+        syncStatus: {
+          state: isSyncConfigured(syncCfg) ? "idle" : "disabled",
+          lastSyncAt: syncMeta.lastSyncAt,
+          lastError: null,
+          pendingCount: syncMeta.pendingCount,
+        },
         view: "board",
         doc,
         pathIds: doc ? [doc.root.id] : [],
