@@ -1,6 +1,6 @@
 /* SuperNote PWA Service Worker — network-first so updates always arrive promptly, with offline cache fallback. */
 
-const CACHE_NAME = "supernote-pwa-shell-v5";
+const CACHE_NAME = "supernote-pwa-shell-v6";
 const PRECACHE_URLS = ["./", "./index.html", "./manifest.webmanifest"];
 
 self.addEventListener("install", (event) => {

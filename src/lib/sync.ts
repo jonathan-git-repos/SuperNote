@@ -72,6 +72,7 @@ export interface SyncRunResult {
   pushedBoardIds: string[];
   deletedBoardIds: string[];
   primaryBoardId: string | null;
+  appliedRevs: Record<string, number>;
   indexUpdated: boolean;
   index: WorkspaceIndex | null;
 }
@@ -236,12 +237,33 @@ export function markBoardDeletedForSync(boardId: string): void {
   writeMeta(meta);
 }
 
-export function getSyncMetaSnapshot(): { lastSyncAt: number | null; pendingCount: number } {
+export function getSyncMetaSnapshot(): { lastSyncAt: number | null; pendingCount: number; boardRevs: Record<string, number> } {
   const meta = readMeta();
   return {
     lastSyncAt: meta.lastSyncAt,
     pendingCount: Object.keys(meta.dirtyBoards).length + Object.keys(meta.deletedBoards).length,
+    boardRevs: { ...meta.boardRevs },
   };
+}
+
+export function commitAppliedBoardRevs(revs: Record<string, number>): void {
+  const entries = Object.entries(revs);
+  if (entries.length === 0) return;
+  const meta = readMeta();
+  for (const [id, rev] of entries) {
+    if (typeof rev === "number" && rev > 0) {
+      meta.boardRevs[id] = Math.max(meta.boardRevs[id] ?? 0, rev);
+    }
+  }
+  writeMeta(meta);
+}
+
+export function resetSyncStateForForcePull(): void {
+  const meta = readMeta();
+  meta.boardRevs = {};
+  meta.dirtyBoards = {};
+  meta.deletedBoards = {};
+  writeMeta(meta);
 }
 
 function authHeaders(token: string, extra?: Record<string, string>): HeadersInit {
@@ -358,15 +380,17 @@ async function ensureLocalAssetsOnDesktop(
   }
 }
 
-export async function runCloudSync(bridge: MilaBridge): Promise<SyncRunResult> {
+export async function runCloudSync(bridge: MilaBridge, options?: { forcePullOnly?: boolean }): Promise<SyncRunResult> {
+  const forcePullOnly = Boolean(options?.forcePullOnly);
   const cfg = getSyncConfig();
   if (!isSyncConfigured(cfg)) {
-    return { pulledBoardIds: [], pushedBoardIds: [], deletedBoardIds: [], primaryBoardId: null, indexUpdated: false, index: null };
+    return { pulledBoardIds: [], pushedBoardIds: [], deletedBoardIds: [], primaryBoardId: null, appliedRevs: {}, indexUpdated: false, index: null };
   }
 
   const base = normalizeUrl(cfg.serverUrl || defaultSyncServerUrl());
   const token = normalizeToken(cfg.token);
   const meta = readMeta();
+  const appliedRevs: Record<string, number> = {};
   const uploadedSet = new Set(meta.uploadedAssets);
 
   // 1) Load local workspace index and remote manifest.
@@ -432,7 +456,7 @@ export async function runCloudSync(bridge: MilaBridge): Promise<SyncRunResult> {
       continue;
     }
 
-    const needPull = !localBoardIds.has(remoteSummary.id) || remoteSummary.rev > knownRev;
+    const needPull = forcePullOnly || !localBoardIds.has(remoteSummary.id) || remoteSummary.rev > knownRev;
     if (!needPull) continue;
 
     const boardRes = await syncFetch(`${base}/api/sync/boards/${encodeURIComponent(remoteSummary.id)}`, {
@@ -452,13 +476,13 @@ export async function runCloudSync(bridge: MilaBridge): Promise<SyncRunResult> {
       }
     }
 
-    if (localDoc && isDirtyLocally) {
-      // Both sides changed: perform entity-level merge and keep dirty so step 4 pushes merged result.
+    if (localDoc && isDirtyLocally && !forcePullOnly) {
+      // Both sides changed: perform entity-level merge and keep dirty so step 5 pushes merged result.
       const merged = mergeBoardDocs(localDoc, remotePayload.doc);
       await ensureLocalAssetsOnDesktop(bridge, base, token, collectBoardAssets(merged));
       const saved = await bridge.boards.save({ id: merged.id, doc: merged });
       localIndex = saved.index;
-      meta.boardRevs[remoteSummary.id] = remotePayload.rev;
+      appliedRevs[remoteSummary.id] = remotePayload.rev;
       pulledBoardIds.push(remoteSummary.id);
       indexUpdated = true;
     } else {
@@ -467,7 +491,8 @@ export async function runCloudSync(bridge: MilaBridge): Promise<SyncRunResult> {
       const saved = await bridge.boards.save({ id: nextDoc.id, doc: nextDoc, preserveUpdatedAt: true });
       localIndex = saved.index;
       localBoardIds.add(nextDoc.id);
-      meta.boardRevs[remoteSummary.id] = remotePayload.rev;
+      delete meta.dirtyBoards[remoteSummary.id];
+      appliedRevs[remoteSummary.id] = remotePayload.rev;
       pulledBoardIds.push(nextDoc.id);
       indexUpdated = true;
     }
@@ -499,7 +524,7 @@ export async function runCloudSync(bridge: MilaBridge): Promise<SyncRunResult> {
         } catch {
           extraDoc = null;
         }
-        if (extraDoc && !isBoardEmpty(extraDoc)) {
+        if (!forcePullOnly && extraDoc && !isBoardEmpty(extraDoc)) {
           await uploadMissingAssets(bridge, base, token, collectBoardAssets(extraDoc), uploadedSet);
           primaryDoc = absorbBoardIntoPrimary(primaryDoc, extraDoc);
           primaryModified = true;
@@ -537,8 +562,8 @@ export async function runCloudSync(bridge: MilaBridge): Promise<SyncRunResult> {
     }
   }
 
-  // 5) Push local boards that are new (not on remote yet) or marked dirty.
-  for (const boardId of [...localIndex.boardOrder]) {
+  // 5) Push local boards that are new (not on remote yet) or marked dirty (skipped in forcePullOnly mode).
+  for (const boardId of forcePullOnly ? [] : [...localIndex.boardOrder]) {
     const remote = remoteById.get(boardId);
     const isNewToRemote = !remote;
     const isDirty = Boolean(meta.dirtyBoards[boardId]);
@@ -555,7 +580,7 @@ export async function runCloudSync(bridge: MilaBridge): Promise<SyncRunResult> {
     // Upload all referenced images / PDFs / EPUBs first.
     await uploadMissingAssets(bridge, base, token, collectBoardAssets(localDoc), uploadedSet);
 
-    let baseRev = meta.boardRevs[boardId] ?? (remote ? remote.rev : 0);
+    let baseRev = appliedRevs[boardId] ?? meta.boardRevs[boardId] ?? 0;
     let docToPush = stripLocalViews(localDoc);
 
     for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -568,6 +593,7 @@ export async function runCloudSync(bridge: MilaBridge): Promise<SyncRunResult> {
       if (putRes.ok) {
         const ack = (await putRes.json()) as { rev: number; updatedAt: number };
         meta.boardRevs[boardId] = ack.rev;
+        appliedRevs[boardId] = ack.rev;
         delete meta.dirtyBoards[boardId];
         pushedBoardIds.push(boardId);
         break;
@@ -631,6 +657,7 @@ export async function runCloudSync(bridge: MilaBridge): Promise<SyncRunResult> {
     pushedBoardIds,
     deletedBoardIds,
     primaryBoardId,
+    appliedRevs,
     indexUpdated,
     index: localIndex,
   };

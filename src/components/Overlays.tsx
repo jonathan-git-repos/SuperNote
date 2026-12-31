@@ -2,7 +2,7 @@ import { tr, isChinese } from "../lib/i18n";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Check, Cloud, Copy, Folder as FolderIcon, FolderOpen, FolderSync, ImagePlus, Minus, Moon, Plus, RefreshCw, Sun, Trash2, X } from "lucide-react";
-import { buildQuickConnectUrl, defaultSyncServerUrl, testSyncConnection } from "../lib/sync";
+import { buildQuickConnectUrl, defaultSyncServerUrl, getSyncMetaSnapshot, testSyncConnection } from "../lib/sync";
 import {
   CONNECTOR_STYLE_OPTIONS,
   CONNECTOR_WIDTH_OPTIONS,
@@ -648,6 +648,28 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
   const lastSyncLabel = syncStatus.lastSyncAt
     ? new Date(syncStatus.lastSyncAt).toLocaleString()
     : tr("Never synced", "尚未同步");
+  const currentRev = currentDoc?.id ? getSyncMetaSnapshot().boardRevs[currentDoc.id] : undefined;
+
+  const handleForcePull = async (): Promise<void> => {
+    setSyncFeedback(null);
+    const resolvedUrl = effectiveSyncUrl();
+    const cleanToken = syncToken.trim().replace(/[\r\n\s]+/g, "");
+    if (!resolvedUrl || cleanToken.length < 8) {
+      setSyncFeedback({ ok: false, text: tr("Enter Worker URL and Sync Token first.", "请先填写 Worker 地址和同步密钥。") });
+      return;
+    }
+    setSyncUrl(resolvedUrl);
+    setSyncToken(cleanToken);
+    setSyncEnabled(true);
+    useWorkspace.getState().updateSyncConfig({ enabled: true, serverUrl: resolvedUrl, token: cleanToken });
+    const ok = await useWorkspace.getState().forcePullFromCloud();
+    if (ok) {
+      setSyncFeedback({ ok: true, text: tr("Forced pull completed — local workspace now matches cloud.", "已从云端强制拉取最新版本。") });
+    } else {
+      const err = useWorkspace.getState().syncStatus.lastError || tr("Force pull failed.", "强制拉取失败。");
+      setSyncFeedback({ ok: false, text: err });
+    }
+  };
 
   const handleCopyQuickLink = async (): Promise<void> => {
     const url = buildQuickConnectUrl(effectiveSyncUrl(), syncToken);
@@ -751,7 +773,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
             <div className="settings-sync-meta">
               <span>{tr("Last sync:", "上次同步：")} {lastSyncLabel}</span>
               {currentDoc?.id && (
-                <span> · {tr("Board:", "当前画板：")} <code>{currentDoc.id}</code></span>
+                <span> · {tr("Board:", "当前画板：")} <code>{currentDoc.id}</code>{currentRev ? ` (rev #${currentRev})` : ""}</span>
               )}
             </div>
             {isWeb && (
@@ -784,6 +806,15 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
               >
                 <RefreshCw size={14} className={syncStatus.state === "syncing" ? "spin" : ""} />
                 <span>{syncStatus.state === "syncing" ? tr("Syncing…", "正在同步…") : tr("Save & sync now", "保存并立即同步")}</span>
+              </button>
+              <button
+                type="button"
+                className="btn"
+                disabled={syncStatus.state === "syncing"}
+                title={tr("Overwrite local cache with the latest cloud version", "忽略本地缓存，直接从云端强制拉取最新版本")}
+                onClick={() => void handleForcePull()}
+              >
+                <span>{tr("Force pull cloud", "从云端强制拉取")}</span>
               </button>
               {!isWeb && (
                 <button

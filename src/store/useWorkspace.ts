@@ -1,12 +1,14 @@
 import { tr, isChinese, applyLanguage, type Language } from "../lib/i18n";
 import { create } from "zustand";
 import {
+  commitAppliedBoardRevs,
   consumeSyncHashFromUrl,
   getSyncConfig,
   getSyncMetaSnapshot,
   isSyncConfigured,
   markBoardDeletedForSync,
   markBoardDirtyForSync,
+  resetSyncStateForForcePull,
   runCloudSync,
   saveSyncConfig,
   type SyncConfig,
@@ -125,6 +127,7 @@ interface StoreState {
   syncStatus: SyncStatusSnapshot;
   updateSyncConfig: (patch: Partial<SyncConfig>) => void;
   syncNow: (silent?: boolean) => Promise<boolean>;
+  forcePullFromCloud: () => Promise<boolean>;
   editBase: BoardNode | null;
   focusRequest: FocusRequest | null;
   toast: ToastState | null;
@@ -341,6 +344,11 @@ function clearSaveTimer(): void {
 async function flushSaveQueue(): Promise<void> {
   do {
     needsAnotherSave = false;
+    // Never overwrite disk/IndexedDB with stale in-memory state while cloud sync is running!
+    if (inFlightSync) {
+      await inFlightSync.catch(() => undefined);
+      if (changeVersion === savedVersion) return;
+    }
     const state = useWorkspace.getState();
     if (!state.doc) return;
     const version = changeVersion;
@@ -553,7 +561,9 @@ export const useWorkspace = create<StoreState>((set, get) => ({
     if (inFlightSync) return inFlightSync;
     inFlightSync = (async () => {
       try {
+        clearSaveTimer();
         await get().flushSave();
+        const preSyncContentVersion = contentVersion;
         set((s) => ({ syncStatus: { ...s.syncStatus, state: "syncing", lastError: null } }));
         const api = bridge();
         const result = await runCloudSync(api);
@@ -568,27 +578,40 @@ export const useWorkspace = create<StoreState>((set, get) => ({
               : nextIndex.recent[0] ?? nextIndex.boardOrder[0] ?? null;
 
           if (targetPrimaryId && currentDocId !== targetPrimaryId) {
-            // Automatically align the active canvas to the single canonical primary root board across all devices.
+            clearSaveTimer();
             const reloaded = normalizeBoardDoc(await api.boards.load(targetPrimaryId));
+            savedVersion = changeVersion;
+            syncedContentVersion = contentVersion;
             set({
               index: nextIndex,
               doc: reloaded,
               pathIds: [reloaded.root.id],
+              saveStatus: "saved",
               openDocId: null,
               openPdfId: null,
             });
           } else if (currentDocId && result.pulledBoardIds.includes(currentDocId)) {
-            // Reload the currently open board if remote edits were pulled or merged.
-            const reloaded = normalizeBoardDoc(await api.boards.load(currentDocId));
-            const chain = resolveChain(reloaded.root, stateNow.pathIds);
-            set({
-              index: nextIndex,
-              doc: reloaded,
-              pathIds: chain.length > 0 ? chain.map((b) => b.id) : [reloaded.root.id],
-            });
+            if (contentVersion === preSyncContentVersion) {
+              clearSaveTimer();
+              const reloaded = normalizeBoardDoc(await api.boards.load(currentDocId));
+              const chain = resolveChain(reloaded.root, stateNow.pathIds);
+              savedVersion = changeVersion;
+              syncedContentVersion = contentVersion;
+              set({
+                index: nextIndex,
+                doc: reloaded,
+                pathIds: chain.length > 0 ? chain.map((b) => b.id) : [reloaded.root.id],
+                saveStatus: "saved",
+              });
+            }
           } else if (result.indexUpdated) {
             set({ index: nextIndex });
           }
+        }
+
+        // Only commit pulled board revisions AFTER Zustand has reloaded the pulled board into memory!
+        if (contentVersion === preSyncContentVersion) {
+          commitAppliedBoardRevs(result.appliedRevs);
         }
 
         const meta = getSyncMetaSnapshot();
@@ -623,6 +646,74 @@ export const useWorkspace = create<StoreState>((set, get) => ({
           },
         });
         if (!silent) get().showToast(isChinese() ? `同步失败：${msg}` : `Sync failed: ${msg}`);
+        return false;
+      } finally {
+        inFlightSync = null;
+      }
+    })();
+    return inFlightSync;
+  },
+  forcePullFromCloud: async () => {
+    const cfg = getSyncConfig();
+    if (!isSyncConfigured(cfg)) {
+      get().showToast(tr("Enable and configure Cloud Sync first", "请先开启并配置云端同步"));
+      return false;
+    }
+    if (inFlightSync) await inFlightSync.catch(() => undefined);
+    inFlightSync = (async () => {
+      try {
+        clearSaveTimer();
+        resetSyncStateForForcePull();
+        set((s) => ({ syncStatus: { ...s.syncStatus, state: "syncing", lastError: null } }));
+        const api = bridge();
+        const result = await runCloudSync(api, { forcePullOnly: true });
+        const nextIndex = result.index ?? get().index;
+        const targetId =
+          result.primaryBoardId && nextIndex?.summaries[result.primaryBoardId]
+            ? result.primaryBoardId
+            : nextIndex?.boardOrder[0] ?? null;
+        if (nextIndex && targetId) {
+          const reloaded = normalizeBoardDoc(await api.boards.load(targetId));
+          savedVersion = changeVersion;
+          syncedContentVersion = contentVersion;
+          set({
+            index: nextIndex,
+            doc: reloaded,
+            pathIds: [reloaded.root.id],
+            saveStatus: "saved",
+            openDocId: null,
+            openPdfId: null,
+          });
+        }
+        commitAppliedBoardRevs(result.appliedRevs);
+        const meta = getSyncMetaSnapshot();
+        const rev = targetId ? meta.boardRevs[targetId] : undefined;
+        set({
+          syncStatus: {
+            state: "synced",
+            lastSyncAt: meta.lastSyncAt,
+            lastError: null,
+            pendingCount: 0,
+          },
+        });
+        get().showToast(
+          rev
+            ? (isChinese() ? `已从云端强制拉取最新画板（rev #${rev}）` : `Pulled latest board from cloud (rev #${rev})`)
+            : tr("Pulled latest workspace from cloud", "已从云端强制拉取最新工作区"),
+        );
+        return true;
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : String(error);
+        const meta = getSyncMetaSnapshot();
+        set({
+          syncStatus: {
+            state: "error",
+            lastSyncAt: meta.lastSyncAt,
+            lastError: msg,
+            pendingCount: meta.pendingCount,
+          },
+        });
+        get().showToast(isChinese() ? `强制拉取失败：${msg}` : `Force pull failed: ${msg}`);
         return false;
       } finally {
         inFlightSync = null;

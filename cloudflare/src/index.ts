@@ -170,6 +170,16 @@ async function ensureSchema(db: D1Database): Promise<void> {
         PRIMARY KEY (name, chunk_index)
       )`,
     ),
+    db.prepare(
+      `CREATE TABLE IF NOT EXISTS board_revisions (
+        board_id TEXT NOT NULL,
+        rev INTEGER NOT NULL,
+        title TEXT NOT NULL,
+        doc_json TEXT NOT NULL,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (board_id, rev)
+      )`,
+    ),
   ]);
 }
 
@@ -568,6 +578,22 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
 
       if (docJson.length > MAX_BOARD_JSON_BYTES) {
         return jsonResponse(request, { error: "Board payload too large" }, 413);
+      }
+
+      // Archive the previous version into board_revisions (keep latest 30 snapshots per board) before overwriting.
+      if (existing && existing.doc_json) {
+        await env.DB.batch([
+          env.DB.prepare(
+            `INSERT OR REPLACE INTO board_revisions (board_id, rev, title, doc_json, updated_at)
+             VALUES (?, ?, ?, ?, ?)`,
+          ).bind(existing.id, existing.rev, existing.title, existing.doc_json, existing.updated_at),
+          env.DB.prepare(
+            `DELETE FROM board_revisions
+             WHERE board_id = ? AND rev NOT IN (
+               SELECT rev FROM board_revisions WHERE board_id = ? ORDER BY rev DESC LIMIT 30
+             )`,
+          ).bind(existing.id, existing.id),
+        ]);
       }
 
       await env.DB.prepare(

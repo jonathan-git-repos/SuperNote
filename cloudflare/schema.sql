@@ -41,3 +41,13 @@ CREATE TABLE IF NOT EXISTS asset_chunks (
   data TEXT NOT NULL,
   PRIMARY KEY (name, chunk_index)
 );
+
+CREATE TABLE IF NOT EXISTS board_revisions (
+  board_id TEXT NOT NULL,
+  rev INTEGER NOT NULL,
+  title TEXT NOT NULL,
+  doc_json TEXT NOT NULL,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (board_id, rev)
+);
+
