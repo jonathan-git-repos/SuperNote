@@ -89,7 +89,17 @@ export function Toolbar({ toolSnap }: { toolSnap: React.RefObject<ToolSnap | nul
   const cancelRef = useRef<(() => void) | null>(null);
   const mobileTapStepRef = useRef(0);
 
-  useEffect(() => () => cancelRef.current?.(), []);
+  useEffect(() => {
+    const openSettings = () => {
+      setHelpOpen(false);
+      setSettingsOpen(true);
+    };
+    window.addEventListener("supernote:open-settings", openSettings);
+    return () => {
+      window.removeEventListener("supernote:open-settings", openSettings);
+      cancelRef.current?.();
+    };
+  }, []);
 
   const placeToolAtCenter = (toolId: ToolId): void => {
     const store = useWorkspace.getState();

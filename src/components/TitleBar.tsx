@@ -188,25 +188,33 @@ export function TitleBar() {
               {saveStatus === "error" && <CircleAlert size={13} />}
               <span>{saveStatus === "saved" ? tr("Saved", "已保存") : saveStatus === "saving" ? tr("Saving", "保存中") : tr("Save failed", "保存失败")}</span>
             </span>
-            {syncStatus.state !== "disabled" && (
+            {(syncStatus.state !== "disabled" || isWeb) && (
               <button
                 type="button"
                 className={`sync-pill is-${syncStatus.state}`}
                 title={
-                  syncStatus.state === "syncing"
-                    ? tr("Syncing with Cloudflare…", "正在与云端同步…")
-                    : syncStatus.state === "error"
-                      ? `${tr("Sync failed — click to retry", "同步失败，点击重试")}${syncStatus.lastError ? `: ${syncStatus.lastError}` : ""}`
-                      : syncStatus.state === "offline"
-                        ? tr("Offline — changes queued", "离线中，修改已暂存")
-                        : tr("Click to sync now", "点击立即云端同步")
+                  syncStatus.state === "disabled"
+                    ? tr("Cloud sync is off — click to configure", "云端同步未开启 — 点击配置")
+                    : syncStatus.state === "syncing"
+                      ? tr("Syncing with Cloudflare…", "正在与云端同步…")
+                      : syncStatus.state === "error"
+                        ? `${tr("Sync failed — click to retry", "同步失败，点击重试")}${syncStatus.lastError ? `: ${syncStatus.lastError}` : ""}`
+                        : syncStatus.state === "offline"
+                          ? tr("Offline — changes queued", "离线中，修改已暂存")
+                          : tr("Click to sync now", "点击立即云端同步")
                 }
                 disabled={syncStatus.state === "syncing"}
-                onClick={() => void st().syncNow(false)}
+                onClick={() => {
+                  if (syncStatus.state === "disabled") {
+                    window.dispatchEvent(new Event("supernote:open-settings"));
+                  } else {
+                    void st().syncNow(false);
+                  }
+                }}
               >
                 {syncStatus.state === "syncing" ? (
                   <RefreshCw size={12} className="spin" />
-                ) : syncStatus.state === "offline" ? (
+                ) : syncStatus.state === "disabled" || syncStatus.state === "offline" ? (
                   <CloudOff size={13} />
                 ) : syncStatus.state === "error" ? (
                   <CircleAlert size={13} />
@@ -214,13 +222,15 @@ export function TitleBar() {
                   <Cloud size={13} />
                 )}
                 <span className="sync-pill-label">
-                  {syncStatus.state === "syncing"
-                    ? tr("Syncing", "同步中")
-                    : syncStatus.state === "offline"
-                      ? tr("Offline", "离线")
-                      : syncStatus.state === "error"
-                        ? tr("Retry sync", "同步异常")
-                        : tr("Sync", "云同步")}
+                  {syncStatus.state === "disabled"
+                    ? tr("Sync off", "未同步")
+                    : syncStatus.state === "syncing"
+                      ? tr("Syncing", "同步中")
+                      : syncStatus.state === "offline"
+                        ? tr("Offline", "离线")
+                        : syncStatus.state === "error"
+                          ? tr("Retry sync", "同步异常")
+                          : tr("Sync", "云同步")}
                 </span>
               </button>
             )}

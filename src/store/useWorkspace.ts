@@ -1,6 +1,7 @@
 import { tr, isChinese, applyLanguage, type Language } from "../lib/i18n";
 import { create } from "zustand";
 import {
+  consumeSyncHashFromUrl,
   getSyncConfig,
   getSyncMetaSnapshot,
   isSyncConfigured,
@@ -669,6 +670,7 @@ export const useWorkspace = create<StoreState>((set, get) => ({
         }
       }
       savedVersion = changeVersion;
+      const autoConfigured = consumeSyncHashFromUrl();
       const syncCfg = getSyncConfig();
       const syncMeta = getSyncMetaSnapshot();
       set({
@@ -701,7 +703,7 @@ export const useWorkspace = create<StoreState>((set, get) => ({
         pendingDocInsert: null,
       });
       if (isSyncConfigured()) {
-        void get().syncNow(true);
+        void get().syncNow(!autoConfigured);
       }
     } catch (error) {
       console.error(tr("[SuperNote] Startup failed", "[Mila] 初始化失败"), error);

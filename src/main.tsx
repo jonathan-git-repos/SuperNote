@@ -35,7 +35,15 @@ applyLanguage(initialLang);
 
 if (isWebPwa && "serviceWorker" in navigator && window.location.protocol !== "file:") {
   window.addEventListener("load", () => {
-    void navigator.serviceWorker.register("./sw.js").catch(() => undefined);
+    void navigator.serviceWorker
+      .register("./sw.js")
+      .then((reg) => {
+        void reg.update().catch(() => undefined);
+        document.addEventListener("visibilitychange", () => {
+          if (document.visibilityState === "visible") void reg.update().catch(() => undefined);
+        });
+      })
+      .catch(() => undefined);
   });
 }
 

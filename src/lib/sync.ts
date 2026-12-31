@@ -187,6 +187,41 @@ export function saveSyncConfig(patch: Partial<SyncConfig>): SyncConfig {
   return { enabled: meta.enabled, serverUrl: meta.serverUrl || defaultSyncServerUrl(), token: meta.token };
 }
 
+/** Build a one-tap quick-connect URL (credentials live only in #hash, never sent in HTTP requests). */
+export function buildQuickConnectUrl(serverUrl: string, token: string): string | null {
+  const base = normalizeUrl(serverUrl || defaultSyncServerUrl());
+  const cleanToken = normalizeToken(token);
+  if (!base || cleanToken.length < 8) return null;
+  const payload = JSON.stringify({ u: base, t: cleanToken });
+  const encoded = btoa(unescape(encodeURIComponent(payload))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  return `${base}/#sync=${encoded}`;
+}
+
+/** Auto-configure Cloud Sync if the page was opened via a `#sync=...` quick-connect link. */
+export function consumeSyncHashFromUrl(): boolean {
+  if (typeof window === "undefined" || !window.location?.hash) return false;
+  const match = /^#sync=([A-Za-z0-9_-]+)$/.exec(window.location.hash.trim());
+  if (!match) return false;
+  try {
+    const b64 = match[1].replace(/-/g, "+").replace(/_/g, "/");
+    const padded = b64 + "=".repeat((4 - (b64.length % 4)) % 4);
+    const json = decodeURIComponent(escape(atob(padded)));
+    const parsed = JSON.parse(json) as { u?: string; t?: string };
+    const url = normalizeUrl(parsed.u || defaultSyncServerUrl());
+    const token = normalizeToken(parsed.t || "");
+    if (!url || token.length < 8) return false;
+    saveSyncConfig({ enabled: true, serverUrl: url, token });
+    try {
+      window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}`);
+    } catch {
+      /* ignore */
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function markBoardDirtyForSync(boardId: string): void {
   const meta = readMeta();
   meta.dirtyBoards[boardId] = Date.now();

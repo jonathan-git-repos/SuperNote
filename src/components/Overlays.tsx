@@ -1,8 +1,8 @@
 import { tr, isChinese } from "../lib/i18n";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Check, Cloud, Folder as FolderIcon, FolderOpen, FolderSync, ImagePlus, Minus, Moon, Plus, RefreshCw, Sun, Trash2, X } from "lucide-react";
-import { defaultSyncServerUrl, testSyncConnection } from "../lib/sync";
+import { Check, Cloud, Copy, Folder as FolderIcon, FolderOpen, FolderSync, ImagePlus, Minus, Moon, Plus, RefreshCw, Sun, Trash2, X } from "lucide-react";
+import { buildQuickConnectUrl, defaultSyncServerUrl, testSyncConnection } from "../lib/sync";
 import {
   CONNECTOR_STYLE_OPTIONS,
   CONNECTOR_WIDTH_OPTIONS,
@@ -533,6 +533,7 @@ export function ContextMenu({
 
 export function SettingsDialog({ onClose }: { onClose: () => void }) {
   const info = useWorkspace((s) => s.info);
+  const currentDoc = useWorkspace((s) => s.doc);
   const language = useWorkspace((s) => s.language);
   const theme = useWorkspace((s) => s.theme);
   const background = useWorkspace((s) => s.canvasBackground);
@@ -648,6 +649,23 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
     ? new Date(syncStatus.lastSyncAt).toLocaleString()
     : tr("Never synced", "尚未同步");
 
+  const handleCopyQuickLink = async (): Promise<void> => {
+    const url = buildQuickConnectUrl(effectiveSyncUrl(), syncToken);
+    if (!url) {
+      setSyncFeedback({ ok: false, text: tr("Enter Worker URL and Sync Token first.", "请先填写 Worker 地址和同步密钥。") });
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(url);
+      setSyncFeedback({
+        ok: true,
+        text: tr("Quick-connect link copied! Open it on iPhone to auto-fill & sync.", "已复制手机一键同步链接！在 iPhone 打开即可自动填好配置并同步。"),
+      });
+    } catch {
+      setSyncFeedback({ ok: false, text: tr("Could not copy to clipboard.", "复制到剪贴板失败。") });
+    }
+  };
+
   return (
     <DialogShell onClose={onClose} className="settings-dialog" width={540}>
       <div className="settings-body">
@@ -732,10 +750,21 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
             </label>
             <div className="settings-sync-meta">
               <span>{tr("Last sync:", "上次同步：")} {lastSyncLabel}</span>
+              {currentDoc?.id && (
+                <span> · {tr("Board:", "当前画板：")} <code>{currentDoc.id}</code></span>
+              )}
             </div>
-            {syncFeedback && (
-              <div className={`settings-sync-feedback ${syncFeedback.ok ? "is-ok" : "is-err"}`}>
-                {syncFeedback.text}
+            {isWeb && (
+              <div className="settings-sync-meta">
+                {tr(
+                  "iOS tip: Safari and Home Screen PWA use separate storage. After adding to Home Screen, open from the icon and tap “Save & sync now” once.",
+                  "iOS 提示：Safari 网页与主屏幕 PWA 图标的存储相互独立；添加到主屏幕后，请从桌面图标打开并在此点一次「保存并立即同步」。",
+                )}
+              </div>
+            )}
+            {(syncFeedback || syncStatus.lastError) && (
+              <div className={`settings-sync-feedback ${syncFeedback ? (syncFeedback.ok ? "is-ok" : "is-err") : "is-err"}`}>
+                {syncFeedback ? syncFeedback.text : syncStatus.lastError}
               </div>
             )}
             <div className="settings-path-actions">
@@ -756,6 +785,17 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
                 <RefreshCw size={14} className={syncStatus.state === "syncing" ? "spin" : ""} />
                 <span>{syncStatus.state === "syncing" ? tr("Syncing…", "正在同步…") : tr("Save & sync now", "保存并立即同步")}</span>
               </button>
+              {!isWeb && (
+                <button
+                  type="button"
+                  className="btn"
+                  title={tr("Copy a one-tap link to configure your iPhone PWA", "复制带配置参数的链接，发到 iPhone 打开即可免手输一键同步")}
+                  onClick={() => void handleCopyQuickLink()}
+                >
+                  <Copy size={14} />
+                  <span>{tr("Copy iPhone link", "复制手机配置链接")}</span>
+                </button>
+              )}
             </div>
           </div>
         </section>
