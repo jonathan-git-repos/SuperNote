@@ -291,6 +291,14 @@ button:focus-visible,
   -webkit-user-modify: read-write-plaintext-only;
 }
 
+.editable.is-rich-editable[contenteditable="true"] {
+  -webkit-user-modify: read-write;
+}
+
+.editable.is-rich-editable[contenteditable="false"] {
+  -webkit-user-modify: read-only;
+}
+
 .editable:empty::before {
   content: attr(data-placeholder);
   color: var(--faint);
@@ -3154,7 +3162,11 @@ body.is-connecting * {
   .template-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .save-state span {
+  .save-state {
+    min-width: 24px;
+    justify-content: center;
+  }
+  .save-state .save-state-label {
     display: none;
   }
   .topbar-text-btn span {

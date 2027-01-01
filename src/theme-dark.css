@@ -292,6 +292,7 @@
 }
 
 .save-dot {
+  flex-shrink: 0;
   width: 6px;
   height: 6px;
   border-radius: 50%;
@@ -2601,23 +2602,6 @@ body.is-retargeting * {
   font-size: 11px;
   font-weight: 640;
   font-variant-numeric: tabular-nums;
-}
-
-/* Reading progress hairline along bottom edge of header */
-.doc-read-progress {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: -1px;
-  height: 2px;
-  pointer-events: none;
-}
-
-.doc-read-progress-fill {
-  height: 100%;
-  background: linear-gradient(90deg, var(--accent), var(--accent-strong));
-  box-shadow: 0 0 8px rgba(224, 164, 88, 0.55);
-  transition: width 0.08s linear;
 }
 
 /* Main workspace: optional left Outline sidebar + scrollable writing canvas */

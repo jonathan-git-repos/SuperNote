@@ -4,6 +4,7 @@ import { Check, ExternalLink, FileText, Image as ImageIcon, ImagePlus, Link2, Me
 import type { Card, ConnectorSide, DocCard, FolderCard, ImageCard, LinkCard, NoteCard, PdfCard, TodoCard } from "../types";
 import { noteText, normalizeUrl, uid, urlDomain, FOLDER_SIZE } from "../lib/model";
 import { docExcerpt } from "../lib/markdown";
+import { applyNoteIndent, noteTextToHtml, serializeNoteElement } from "../lib/noteFormat";
 import { fileFormatLabel, fileFormatOf } from "../lib/pdf";
 import { selectFocusRequest, useWorkspace } from "../store/useWorkspace";
 import { CalendarCardView } from "./CalendarCard";
@@ -390,13 +391,40 @@ export function ConnectHandles() {
   );
 }
 
+function insertNotePlainText(el: HTMLElement, text: string): void {
+  const inserted =
+    typeof document.execCommand === "function" && document.execCommand("insertText", false, text);
+  if (inserted) return;
+  const selection = window.getSelection();
+  if (!selection || selection.rangeCount === 0 || !el.contains(selection.anchorNode)) return;
+  const range = selection.getRangeAt(0);
+  range.deleteContents();
+  const node = document.createTextNode(text);
+  range.insertNode(node);
+  range.setStartAfter(node);
+  range.collapse(true);
+  selection.removeAllRanges();
+  selection.addRange(range);
+}
+
 function NoteCardView({ card, columnId }: { card: NoteCard; columnId?: string }) {
   const bodyRef = useRef<HTMLDivElement>(null);
   const [editing, setEditing] = useState(false);
   const focusRequest = useWorkspace(selectFocusRequest);
+  const value = noteText(card);
+
   useEffect(() => {
     if (focusRequest?.cardId === card.id) useWorkspace.getState().clearFocus();
   }, [focusRequest, card.id]);
+
+  // Keep DOM HTML synchronized with stored note text whenever the editor is not focused.
+  useEffect(() => {
+    const el = bodyRef.current;
+    if (!el || document.activeElement === el) return;
+    const html = noteTextToHtml(value);
+    if (el.innerHTML !== html) el.innerHTML = html;
+  }, [value]);
+
   useEffect(() => {
     if (!editing || !bodyRef.current) return;
     bodyRef.current.focus();
@@ -405,23 +433,63 @@ function NoteCardView({ card, columnId }: { card: NoteCard; columnId?: string })
 
   const st = useWorkspace.getState;
   return (
-    <Editable
+    <div
       ref={bodyRef}
-      className="card-body note-body"
-      editable={editing}
+      className="editable card-body note-body is-rich-editable"
+      contentEditable={editing}
+      suppressContentEditableWarning
+      spellCheck={false}
+      role="textbox"
+      aria-multiline="true"
+      aria-label={tr("Note text", "便签正文")}
+      data-placeholder={tr("Write something…", "写点什么…")}
       onDoubleClick={() => setEditing(true)}
-      value={noteText(card)}
-      placeholder={tr("Write something…", "写点什么…")}
-      ariaLabel={tr("Note text", "便签正文")}
       onFocus={() => st().beginEdit()}
-      onBlur={() => { st().endEdit(); setEditing(false); }}
-      onCommit={(value) =>
-        st().updateCard(card.id, columnId, (c) => {
-          if (c.type !== "note") return;
-          c.title = "";
-          c.body = value;
-        }, true)
-      }
+      onPaste={(event) => {
+        event.preventDefault();
+        const text = event.clipboardData.getData("text/plain");
+        if (!text) return;
+        insertNotePlainText(event.currentTarget, text.replace(/\r\n?/g, "\n"));
+      }}
+      onKeyDown={(event) => {
+        if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+        if (event.key === "Escape") {
+          event.preventDefault();
+          event.stopPropagation();
+          event.currentTarget.innerHTML = noteTextToHtml(value);
+          event.currentTarget.blur();
+          return;
+        }
+        if (event.key === "Tab") {
+          event.preventDefault();
+          event.stopPropagation();
+          applyNoteIndent(event.currentTarget, event.shiftKey ? "outdent" : "tab");
+          return;
+        }
+        const mod = event.ctrlKey || event.metaKey;
+        if (mod && !event.altKey && event.key.toLowerCase() === "b") {
+          event.preventDefault();
+          event.stopPropagation();
+          if (typeof document.execCommand === "function") {
+            document.execCommand("bold");
+          }
+        }
+      }}
+      onBlur={(event) => {
+        const el = event.currentTarget;
+        const finalValue = serializeNoteElement(el);
+        if (finalValue !== value) {
+          st().updateCard(card.id, columnId, (c) => {
+            if (c.type !== "note") return;
+            c.title = "";
+            c.body = finalValue;
+          }, true);
+        }
+        // Render canonical HTML immediately (converts typed `**bold**` and keeps empty notes `:empty`).
+        el.innerHTML = noteTextToHtml(finalValue);
+        st().endEdit();
+        setEditing(false);
+      }}
     />
   );
 }

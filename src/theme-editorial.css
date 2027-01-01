@@ -308,6 +308,7 @@ body {
 }
 
 .save-dot {
+  flex-shrink: 0;
   width: 6px;
   height: 6px;
   border-radius: 50%;
@@ -951,6 +952,14 @@ html[data-theme="dark"] .canvas[data-background="dots"] {
 
 .card-body.note-body {
   margin-top: 0;
+  tab-size: 4;
+  -moz-tab-size: 4;
+}
+
+.card-body.note-body strong,
+.card-body.note-body b {
+  font-weight: 700;
+  color: var(--c-text, var(--text));
 }
 
 .card-body {
@@ -2564,22 +2573,6 @@ body.is-retargeting * {
   font-size: 11px;
   font-weight: 620;
   font-variant-numeric: tabular-nums;
-}
-
-/* Reading progress hairline */
-.doc-read-progress {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: -1px;
-  height: 2px;
-  pointer-events: none;
-}
-
-.doc-read-progress-fill {
-  height: 100%;
-  background: var(--accent);
-  transition: width 0.08s linear;
 }
 
 /* Main workspace */

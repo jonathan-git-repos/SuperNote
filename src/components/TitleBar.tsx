@@ -186,7 +186,9 @@ export function TitleBar() {
               {saveStatus === "saved" && <span className="save-dot" aria-hidden="true" />}
               {saveStatus === "saving" && <RefreshCw size={12} className="spin" />}
               {saveStatus === "error" && <CircleAlert size={13} />}
-              <span>{saveStatus === "saved" ? tr("Saved", "已保存") : saveStatus === "saving" ? tr("Saving", "保存中") : tr("Save failed", "保存失败")}</span>
+              <span className="save-state-label">
+                {saveStatus === "saved" ? tr("Saved", "已保存") : saveStatus === "saving" ? tr("Saving", "保存中") : tr("Save failed", "保存失败")}
+              </span>
             </span>
             {(syncStatus.state !== "disabled" || isWeb) && (
               <button

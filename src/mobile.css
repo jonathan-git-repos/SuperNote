@@ -596,8 +596,15 @@ html[data-platform="web"] .topbar.is-web {
     flex: 0 0 auto;
   }
 
-  .doc-ctrl-btn > span:not(.doc-ctrl-badge) {
+  .doc-ctrl-btn > span:not(.doc-ctrl-badge):not(.doc-keep-label) {
     display: none !important;
+  }
+
+  .doc-mode-toggle-btn {
+    padding: 0 11px !important;
+    gap: 5px !important;
+    font-size: 13px !important;
+    font-weight: 600 !important;
   }
 
   .doc-editor {
@@ -679,5 +686,259 @@ html[data-platform="web"] .topbar.is-web {
     width: 100% !important;
     height: 8px !important;
     cursor: row-resize !important;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   5. Document Image Zoom-In Hint, Read/Edit Mode & Keyboard Dismiss Pill
+   -------------------------------------------------------------------------- */
+
+.doc-crepe-root .ProseMirror img {
+  cursor: zoom-in;
+  transition: opacity 120ms ease;
+}
+
+.doc-crepe-root .ProseMirror img:hover {
+  opacity: 0.96;
+}
+
+.doc-mode-toggle-btn.is-reading {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: rgba(37, 99, 235, 0.28);
+}
+
+.doc-mode-toggle-btn.is-editing {
+  background: rgba(22, 163, 74, 0.12);
+  color: #15803d;
+  border-color: rgba(22, 163, 74, 0.3);
+}
+
+html[data-theme="dark"] .doc-mode-toggle-btn.is-editing {
+  color: #4ade80;
+  border-color: rgba(74, 222, 128, 0.3);
+}
+
+.doc-kb-dismiss-fab {
+  position: fixed;
+  right: max(14px, env(safe-area-inset-right, 0px));
+  z-index: 1400;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 38px;
+  padding: 0 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  box-shadow: 0 8px 24px -6px rgba(15, 23, 42, 0.32), 0 2px 6px rgba(15, 23, 42, 0.12);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.doc-kb-dismiss-fab:active {
+  transform: scale(0.97);
+  background: var(--hover);
+}
+
+html[data-theme="dark"] .doc-kb-dismiss-fab {
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.65);
+}
+
+/* --------------------------------------------------------------------------
+   6. Full-Screen Image Lightbox (Desktop & Mobile PWA)
+   -------------------------------------------------------------------------- */
+
+.img-lightbox-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: flex;
+  flex-direction: column;
+  background: rgba(8, 10, 14, 0.92);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  color: #f8fafc;
+  user-select: none;
+  -webkit-user-select: none;
+  overscroll-behavior: none;
+  animation: imgLightboxFadeIn 140ms ease-out;
+}
+
+@keyframes imgLightboxFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.img-lightbox-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: max(12px, env(safe-area-inset-top, 0px)) max(14px, env(safe-area-inset-right, 0px)) 10px max(14px, env(safe-area-inset-left, 0px));
+  background: linear-gradient(to bottom, rgba(8, 10, 14, 0.72), rgba(8, 10, 14, 0));
+  pointer-events: none;
+}
+
+.img-lightbox-meta,
+.img-lightbox-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  pointer-events: auto;
+}
+
+.img-lightbox-counter,
+.img-lightbox-zoom-pct {
+  display: inline-flex;
+  align-items: center;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  color: rgba(248, 250, 252, 0.92);
+  font-size: 12.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.img-lightbox-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  color: #f8fafc;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background 120ms ease, opacity 120ms ease;
+}
+
+.img-lightbox-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.img-lightbox-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.img-lightbox-btn.is-close {
+  background: rgba(255, 255, 255, 0.18);
+  margin-left: 4px;
+}
+
+.img-lightbox-stage {
+  flex: 1 1 auto;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  padding: calc(56px + env(safe-area-inset-top, 0px)) 16px calc(64px + env(safe-area-inset-bottom, 0px));
+  box-sizing: border-box;
+  touch-action: none;
+  cursor: zoom-out;
+}
+
+.img-lightbox-stage.is-zoomed {
+  cursor: grab;
+}
+
+.img-lightbox-stage.is-dragging {
+  cursor: grabbing;
+}
+
+.img-lightbox-img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  border-radius: 6px;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.55);
+  will-change: transform;
+  transform-origin: center center;
+  cursor: inherit;
+}
+
+.img-lightbox-nav {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 20;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.55);
+  color: #f8fafc;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background 120ms ease;
+}
+
+.img-lightbox-nav:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.img-lightbox-nav.is-prev {
+  left: max(12px, env(safe-area-inset-left, 0px));
+}
+
+.img-lightbox-nav.is-next {
+  right: max(12px, env(safe-area-inset-right, 0px));
+}
+
+.img-lightbox-caption {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 20;
+  display: flex;
+  justify-content: center;
+  padding: 12px max(16px, env(safe-area-inset-right, 0px)) max(16px, env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px));
+  background: linear-gradient(to top, rgba(8, 10, 14, 0.78), rgba(8, 10, 14, 0));
+  pointer-events: none;
+}
+
+.img-lightbox-caption span {
+  max-width: min(760px, 92vw);
+  padding: 6px 12px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.62);
+  color: rgba(248, 250, 252, 0.92);
+  font-size: 13px;
+  line-height: 1.45;
+  text-align: center;
+  pointer-events: auto;
+}
+
+@media (max-width: 768px) {
+  .img-lightbox-nav {
+    width: 38px;
+    height: 38px;
+    background: rgba(15, 23, 42, 0.45);
+  }
+  .img-lightbox-stage {
+    padding: calc(54px + env(safe-area-inset-top, 0px)) 6px calc(60px + env(safe-area-inset-bottom, 0px));
   }
 }

@@ -29,6 +29,7 @@ import {
   Image as ImageIcon,
   ImagePlus,
   Italic,
+  KeyboardOff,
   Link2,
   List,
   ListChecks,
@@ -36,6 +37,7 @@ import {
   ListTree,
   Minus,
   MoveHorizontal,
+  Pencil,
   Pilcrow,
   Plus,
   Quote,
@@ -76,7 +78,16 @@ import {
 } from "../lib/markdown";
 import { fileFormatLabel, fileFormatOf, listSiblingDocs, listSiblingPdfs, parsePdfCitationUrl } from "../lib/pdf";
 import { selectCurrentBoard, useWorkspace } from "../store/useWorkspace";
+import { ImageLightbox, type LightboxImage } from "./ImageLightbox";
 import { ContextMenu } from "./Overlays";
+
+function isTouchPwaEnvironment(): boolean {
+  if (typeof window === "undefined") return false;
+  const isWeb = window.mila?.platform === "web";
+  const isNarrow = window.matchMedia?.("(max-width: 768px)").matches ?? false;
+  const hasTouch = (navigator.maxTouchPoints ?? 0) > 0 || (window.matchMedia?.("(pointer: coarse)").matches ?? false);
+  return isWeb && (isNarrow || hasTouch);
+}
 
 /** Resolved data URLs for workspace images shown inside the note editor, shared across openings. */
 const docAssetCache = new Map<string, string | null>();
@@ -298,11 +309,97 @@ export function DocPage({
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number } | null>(null);
   const [mode, setMode] = useState<"wysiwyg" | "source">("wysiwyg");
   const [prefs, setPrefs] = useState<DocPrefs>(() => loadDocPrefs());
-  const [scrollProgress, setScrollProgress] = useState(0);
   const [showCompactTitle, setShowCompactTitle] = useState(false);
   const [activeHeadingIdx, setActiveHeadingIdx] = useState<number>(0);
   const [copied, setCopied] = useState(false);
   const [switcherOpen, setSwitcherOpen] = useState(false);
+  const [isTouchPwa] = useState<boolean>(() => isTouchPwaEnvironment());
+  const [readOnly, setReadOnly] = useState<boolean>(() => isTouchPwaEnvironment() && card.markdown.trim().length > 0);
+  const [editorFocused, setEditorFocused] = useState(false);
+  const [keyboardInset, setKeyboardInset] = useState(0);
+  const [lightbox, setLightbox] = useState<{ images: LightboxImage[]; index: number } | null>(null);
+
+  const readOnlyRef = useRef(readOnly);
+  readOnlyRef.current = readOnly;
+
+  const dismissKeyboard = useCallback(() => {
+    try {
+      const active = document.activeElement as HTMLElement | null;
+      if (active && typeof active.blur === "function") active.blur();
+      const pm = rootRef.current?.querySelector<HTMLElement>(".ProseMirror");
+      if (pm && typeof pm.blur === "function") pm.blur();
+      window.getSelection()?.removeAllRanges();
+    } catch {
+      /* ignore */
+    }
+    setEditorFocused(false);
+  }, []);
+
+  // Reset mobile read-only default and close lightbox when switching documents.
+  useEffect(() => {
+    setLightbox(null);
+    setReadOnly(isTouchPwa && card.markdown.trim().length > 0);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [card.id, isTouchPwa]);
+
+  // Keep Milkdown Crepe readonly state synchronized.
+  useEffect(() => {
+    if (!ready || !crepeRef.current) return;
+    try {
+      crepeRef.current.setReadonly(readOnly);
+    } catch {
+      /* ignore */
+    }
+  }, [ready, readOnly]);
+
+  // Track editor focus and virtual keyboard viewport inset so mobile PWA users can always dismiss the keyboard.
+  useEffect(() => {
+    const page = pageRef.current;
+    if (!page) return;
+    let blurTimer: number | null = null;
+    const isEditableTarget = (el: EventTarget | null): boolean => {
+      if (!(el instanceof HTMLElement)) return false;
+      return Boolean(el.closest(".ProseMirror, .doc-cover-title, .doc-source-textarea"));
+    };
+    const onFocusIn = (event: FocusEvent): void => {
+      if (blurTimer !== null) {
+        window.clearTimeout(blurTimer);
+        blurTimer = null;
+      }
+      if (isEditableTarget(event.target)) {
+        setEditorFocused(true);
+      }
+    };
+    const onFocusOut = (): void => {
+      if (blurTimer !== null) window.clearTimeout(blurTimer);
+      blurTimer = window.setTimeout(() => {
+        blurTimer = null;
+        if (!isEditableTarget(document.activeElement)) {
+          setEditorFocused(false);
+        }
+      }, 80);
+    };
+    page.addEventListener("focusin", onFocusIn);
+    page.addEventListener("focusout", onFocusOut);
+
+    const vv = window.visualViewport;
+    const updateKbInset = (): void => {
+      if (!vv) return;
+      const inset = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
+      setKeyboardInset(inset);
+    };
+    updateKbInset();
+    vv?.addEventListener("resize", updateKbInset);
+    vv?.addEventListener("scroll", updateKbInset);
+
+    return () => {
+      if (blurTimer !== null) window.clearTimeout(blurTimer);
+      page.removeEventListener("focusin", onFocusIn);
+      page.removeEventListener("focusout", onFocusOut);
+      vv?.removeEventListener("resize", updateKbInset);
+      vv?.removeEventListener("scroll", updateKbInset);
+    };
+  }, []);
 
   const siblingDocs = useMemo(() => (board ? listSiblingDocs(board) : []), [board]);
   const siblingPdfs = useMemo(() => (board ? listSiblingPdfs(board) : []), [board]);
@@ -419,6 +516,11 @@ export function DocPage({
           dockedOrigParent = bar.parentElement;
           dockedOrigNext = bar.nextSibling;
           dock.appendChild(bar);
+        }
+        try {
+          crepe.setReadonly(readOnlyRef.current);
+        } catch {
+          /* ignore */
         }
         setReady(true);
       })
@@ -547,13 +649,32 @@ export function DocPage({
     }
   }, [pendingDocInsert, card.id, card.markdown, ready]);
 
-  // Intercept clicks on PDF/EPUB citation links (#pdf=... or #file=...) to jump directly to the highlight.
+  // Intercept clicks on PDF/EPUB citation links (#pdf=... or #file=...) and Markdown images (lightbox zoom).
   useEffect(() => {
     const page = pageRef.current;
     if (!page) return;
+    let downPos: { x: number; y: number } | null = null;
+    const isPreviewableDocImage = (el: HTMLElement | null): HTMLImageElement | null => {
+      if (!el || el.tagName !== "IMG") return null;
+      const img = el as HTMLImageElement;
+      if (!img.closest(".ProseMirror")) return null;
+      if (img.closest("button, .operation, .milkdown-top-bar, .image-resize-handle")) return null;
+      const src = img.currentSrc || img.getAttribute("src") || "";
+      if (!src) return null;
+      if (img.naturalWidth > 0 && img.naturalWidth < 24 && img.naturalHeight < 24) return null;
+      return img;
+    };
+    const readImageCaption = (img: HTMLImageElement): string => {
+      const alt = img.alt?.trim();
+      if (alt) return alt;
+      const block = img.closest(".milkdown-image-block");
+      const capInput = block?.querySelector<HTMLInputElement>(".caption-input");
+      return capInput?.value?.trim() || "";
+    };
     const onPointerDown = (event: PointerEvent): void => {
+      downPos = { x: event.clientX, y: event.clientY };
       const target = event.target as HTMLElement | null;
-      if (target?.closest(".ProseMirror")) {
+      if (target?.closest(".ProseMirror") && !isPreviewableDocImage(target)) {
         hasInteractedRef.current = true;
       }
       const anchor = target?.closest<HTMLAnchorElement>('a[href*="#pdf="], a[href*="#file="]');
@@ -566,12 +687,36 @@ export function DocPage({
       st().jumpToPdfCitation(parsed.pdfId, parsed.page, parsed.annotationId);
     };
     const onClick = (event: MouseEvent): void => {
-      const anchor = (event.target as HTMLElement | null)?.closest<HTMLAnchorElement>('a[href*="#pdf="], a[href*="#file="]');
-      if (!anchor) return;
-      const parsed = parsePdfCitationUrl(anchor.getAttribute("href"));
-      if (!parsed) return;
+      const target = event.target as HTMLElement | null;
+      const anchor = target?.closest<HTMLAnchorElement>('a[href*="#pdf="], a[href*="#file="]');
+      if (anchor) {
+        const parsed = parsePdfCitationUrl(anchor.getAttribute("href"));
+        if (parsed) {
+          event.preventDefault();
+          event.stopPropagation();
+          return;
+        }
+      }
+
+      const img = isPreviewableDocImage(target);
+      if (!img) return;
+      if (downPos && Math.hypot(event.clientX - downPos.x, event.clientY - downPos.y) > 12) return;
+
       event.preventDefault();
       event.stopPropagation();
+      dismissKeyboard();
+
+      const allImgs = Array.from(rootRef.current?.querySelectorAll<HTMLImageElement>(".ProseMirror img") ?? []).filter(
+        (node) => Boolean(isPreviewableDocImage(node)),
+      );
+      const list: LightboxImage[] = allImgs.map((node) => ({
+        src: node.currentSrc || node.getAttribute("src") || "",
+        alt: readImageCaption(node),
+      }));
+      const clickedIdx = Math.max(0, allImgs.indexOf(img));
+      if (list.length > 0) {
+        setLightbox({ images: list, index: clickedIdx });
+      }
     };
     page.addEventListener("pointerdown", onPointerDown, true);
     page.addEventListener("click", onClick, true);
@@ -579,7 +724,7 @@ export function DocPage({
       page.removeEventListener("pointerdown", onPointerDown, true);
       page.removeEventListener("click", onClick, true);
     };
-  }, []);
+  }, [dismissKeyboard]);
 
   // Switch seamlessly between WYSIWYG and Markdown source mode.
   const toggleMode = useCallback(() => {
@@ -593,6 +738,7 @@ export function DocPage({
           /* ignore */
         }
       }
+      setReadOnly(false);
       setMode("source");
       window.requestAnimationFrame(() => sourceRef.current?.focus());
     } else {
@@ -609,13 +755,10 @@ export function DocPage({
     el.style.height = `${Math.max(460, el.scrollHeight + 48)}px`;
   }, [mode, card.markdown, prefs.fontSize, prefs.wide]);
 
-  // Track scroll progress, compact title visibility, and active outline heading (ScrollSpy).
+  // Track compact title visibility and active outline heading (ScrollSpy).
   const handleScroll = useCallback(() => {
     const scroller = scrollRef.current;
     if (!scroller) return;
-    const maxScroll = scroller.scrollHeight - scroller.clientHeight;
-    const ratio = maxScroll > 20 ? clamp(scroller.scrollTop / maxScroll, 0, 1) : 0;
-    setScrollProgress(ratio);
     setShowCompactTitle(scroller.scrollTop > 88);
 
     if (modeRef.current === "wysiwyg" && rootRef.current) {
@@ -810,6 +953,7 @@ export function DocPage({
   );
 
   const pickAndInsertImage = async (): Promise<void> => {
+    if (readOnlyRef.current) setReadOnly(false);
     try {
       const picked = await window.mila?.assets.pickImage();
       if (!picked) return;
@@ -925,6 +1069,9 @@ export function DocPage({
     target.classList.remove("is-heading-flash");
     void target.offsetWidth;
     target.classList.add("is-heading-flash");
+    if (window.innerWidth <= 768) {
+      updatePrefs({ outlineOpen: false });
+    }
   };
 
   const copyMarkdown = async (): Promise<void> => {
@@ -1178,6 +1325,29 @@ export function DocPage({
 
           <button
             type="button"
+            className={`doc-ctrl-btn doc-mode-toggle-btn${readOnly ? " is-reading" : " is-editing"}`}
+            title={
+              readOnly
+                ? tr("Switch to edit mode", "切换到编辑模式")
+                : tr("Done editing (dismiss keyboard & lock read mode)", "完成编辑（收起键盘并进入防误触阅读模式）")
+            }
+            onPointerDown={(e) => e.preventDefault()}
+            onClick={() => {
+              if (readOnly) {
+                setReadOnly(false);
+              } else {
+                dismissKeyboard();
+                if (modeRef.current === "source") setMode("wysiwyg");
+                setReadOnly(true);
+              }
+            }}
+          >
+            {readOnly ? <Pencil size={14} /> : <Check size={14} />}
+            <span className="doc-keep-label">{readOnly ? tr("Edit", "编辑") : tr("Done", "完成")}</span>
+          </button>
+
+          <button
+            type="button"
             className={`doc-ctrl-btn${prefs.outlineOpen ? " is-active" : ""}`}
             title={tr("Outline (Ctrl+\\)", "目录大纲（Ctrl+\\）")}
             aria-pressed={prefs.outlineOpen}
@@ -1271,16 +1441,12 @@ export function DocPage({
             </button>
           )}
         </div>
-
-        <div className="doc-read-progress" aria-hidden="true">
-          <div className="doc-read-progress-fill" style={{ width: `${Math.round(scrollProgress * 100)}%` }} />
-        </div>
       </header>
 
       <div
         ref={toolbarDockRef}
         className="doc-toolbar-dock milkdown"
-        style={{ display: mode === "source" ? "none" : undefined }}
+        style={{ display: mode === "source" || readOnly ? "none" : undefined }}
       />
 
       <div className="doc-workspace">
@@ -1317,14 +1483,26 @@ export function DocPage({
           className="doc-editor-scroll"
           onScroll={handleScroll}
           onClick={(event) => {
-            if (event.target === event.currentTarget) focusEditorAt("end");
+            if (event.target !== event.currentTarget) return;
+            if (readOnly) return;
+            if (isTouchPwa && editorFocused) {
+              dismissKeyboard();
+              return;
+            }
+            if (!isTouchPwa) focusEditorAt("end");
           }}
         >
           <div
             className="doc-editor"
             onContextMenu={openContextMenu}
             onClick={(event) => {
-              if (event.target === event.currentTarget) focusEditorAt("end");
+              if (event.target !== event.currentTarget) return;
+              if (readOnly) return;
+              if (isTouchPwa && editorFocused) {
+                dismissKeyboard();
+                return;
+              }
+              if (!isTouchPwa) focusEditorAt("end");
             }}
           >
             <div className="doc-cover">
@@ -1332,6 +1510,7 @@ export function DocPage({
                 className="doc-cover-title"
                 type="text"
                 value={card.title}
+                readOnly={readOnly}
                 placeholder={tr("Untitled document", "无标题笔记")}
                 aria-label={tr("Document title", "笔记标题")}
                 spellCheck={false}
@@ -1370,11 +1549,40 @@ export function DocPage({
             <div
               className="doc-bottom-pad"
               aria-hidden="true"
-              onClick={() => focusEditorAt("end")}
+              onClick={() => {
+                if (readOnly) return;
+                if (isTouchPwa) {
+                  dismissKeyboard();
+                } else {
+                  focusEditorAt("end");
+                }
+              }}
             />
           </div>
         </div>
       </div>
+
+      {editorFocused && !readOnly && (isTouchPwa || keyboardInset > 80) && (
+        <button
+          type="button"
+          className="doc-kb-dismiss-fab"
+          style={{ bottom: `${Math.max(14, keyboardInset + 12)}px` }}
+          aria-label={tr("Hide keyboard", "收起键盘")}
+          onPointerDown={(e) => e.preventDefault()}
+          onClick={dismissKeyboard}
+        >
+          <KeyboardOff size={16} />
+          <span>{tr("Hide keyboard", "收起键盘")}</span>
+        </button>
+      )}
+
+      {lightbox && (
+        <ImageLightbox
+          images={lightbox.images}
+          initialIndex={lightbox.index}
+          onClose={() => setLightbox(null)}
+        />
+      )}
 
       {dragOver && (
         <div className="doc-drop-mask" aria-hidden="true">
